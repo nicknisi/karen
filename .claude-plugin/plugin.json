@@ -1,0 +1,12 @@
+{
+  "name": "karen",
+  "version": "0.1.0",
+  "description": "Compatibility guard for AI coding agents: catches collateral regressions to supported behavior outside the requested change.",
+  "author": {
+    "name": "Nick Nisi"
+  },
+  "license": "MIT",
+  "skills": [
+    "./skills/karen"
+  ]
+}

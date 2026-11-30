@@ -1,0 +1,44 @@
+{
+  "name": "karen-skill",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Compatibility guard for AI coding agents. Preserves supported behavior outside the requested change.",
+  "keywords": [
+    "karen",
+    "pi-package",
+    "pi",
+    "skills",
+    "claude-code",
+    "compatibility",
+    "code-review",
+    "ponytail"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "Nick Nisi"
+  },
+  "files": [
+    "AGENTS.md",
+    "LICENSE",
+    "README.md",
+    "assets/",
+    "skills/",
+    "pi-extension/",
+    "!pi-extension/test/",
+    ".claude-plugin/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test pi-extension/test/*.test.js"
+  },
+  "pi": {
+    "extensions": [
+      "./pi-extension/index.js"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  }
+}
