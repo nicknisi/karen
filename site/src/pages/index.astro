@@ -1,0 +1,314 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+<Layout
+  title="karen: compatibility guard for AI coding agents"
+  description="The requested case now works. Which supported case that nobody asked to change got worse? A standalone compatibility guard skill for AI coding agents."
+  current="home"
+>
+  <section class="hero">
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <h1>the fix works. who got <span class="verb">burned</span>?</h1>
+        <p class="lead">A standalone compatibility guard catching collateral regressions before your agent ships.</p>
+        <div class="hero-actions">
+          <a class="btn btn--primary" href="#install">install karen</a>
+          <a class="btn btn--secondary" href="#traps">see a catch</a>
+        </div>
+        <dl class="hero-facts">
+          <div>
+            <dt>default</dt>
+            <dd>off until called</dd>
+          </div>
+          <div>
+            <dt>levels</dt>
+            <dd>mild, full, hoa</dd>
+          </div>
+          <div>
+            <dt>deps</dt>
+            <dd>0 runtime packages</dd>
+          </div>
+        </dl>
+      </div>
+
+      <aside class="stage" aria-label="Example compatibility catch">
+        <div class="stage-top">
+          <img class="stage-mark" src="/karen.svg" alt="Karen hand-drawn monochrome logo" width="112" height="112">
+          <div class="stage-prompt">
+            <span class="stage-label">/karen-review</span>
+            <span class="stage-question">which supported use broke?</span>
+          </div>
+        </div>
+
+        <pre class="code-block"><code><span class="line-dim">// fetch.ts:18 - omitted timeout default</span>
+<span class="line-del">- const ms = opts.timeoutMs || 5000;</span>
+<span class="line-add">+ const ms = opts.timeoutMs ?? 5000;</span></code></pre>
+
+        <dl class="stage-verdict">
+          <dt>receipt</dt>
+          <dd><code>docs/client.md:14</code>: <code>0</code> disables timeouts.</dd>
+          <dt>impact</dt>
+          <dd><code>timeoutMs = 0</code> preserved (unit test passed).</dd>
+        </dl>
+      </aside>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="levels-head">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="levels-head">three levels, zero theater</h2>
+        <p>Stands alone in Pi, Claude Code, or Codex. Every level demands receipts.</p>
+      </div>
+
+      <div class="ledger ledger--three">
+        <article class="ledger-item">
+          <span class="level-cmd">/karen mild</span>
+          <h3>report only</h3>
+          <p>Builds as asked, flags bystander breaks in a short note, lets you decide.</p>
+        </article>
+        <article class="ledger-item ledger-item--accent">
+          <span class="level-cmd">/karen full</span>
+          <h3>guard and fix</h3>
+          <p>Default when active. Checks 1-2 highest-risk bystanders and applies the smallest fix.</p>
+        </article>
+        <article class="ledger-item">
+          <span class="level-cmd">/karen hoa</span>
+          <h3>strict board</h3>
+          <p>Checks all direct callers up front, flags avoidable friction, requires executed checks.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band--raised" id="traps" aria-labelledby="traps-head">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="traps-head">real catches, and when to stay quiet</h2>
+        <p>Findings need a caller, receipt, and proof. Clean diffs and authorized changes get zero complaints.</p>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Compatibility trap examples">
+        <button class="tab-btn" role="tab" id="tab-falsy" aria-selected="true" aria-controls="panel-falsy" type="button">falsy default</button>
+        <button class="tab-btn" role="tab" id="tab-draft" aria-selected="false" aria-controls="panel-draft" type="button">wiped draft</button>
+        <button class="tab-btn" role="tab" id="tab-code" aria-selected="false" aria-controls="panel-code" type="button">dropped code</button>
+        <button class="tab-btn" role="tab" id="tab-clean" aria-selected="false" aria-controls="panel-clean" type="button">clean control</button>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-falsy" aria-labelledby="tab-falsy">
+        <div class="trap-pane">
+          <span class="pane-title">without karen</span>
+          <pre class="code-block"><code>export function resolveTimeout(opts) &#123;
+<span class="line-del">  const ms = opts.timeoutMs || 5000;</span>
+  return ms;
+&#125;</code></pre>
+          <p>Omitted values pass; callers passing <code>0</code> silently get a 5s cutoff.</p>
+        </div>
+        <div class="trap-pane">
+          <span class="pane-title">with karen</span>
+          <dl class="trap-meta">
+            <dt>receipt</dt>
+            <dd>JSDoc promises <code>0</code> disables timeouts.</dd>
+            <dt>fix</dt>
+            <dd><strong>Use <code>??</code>:</strong> <code>opts.timeoutMs ?? 5000</code> plus one test for <code>0</code>.</dd>
+          </dl>
+          <p class="impact-line">Impact: timeoutMs = 0 preserved (unit test passed).</p>
+        </div>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-draft" aria-labelledby="tab-draft" hidden>
+        <div class="trap-pane">
+          <span class="pane-title">without karen</span>
+          <pre class="code-block"><code>function onFilterChange(query) &#123;
+  setQuery(query);
+<span class="line-del">  resetWorkspaceState();</span>
+&#125;</code></pre>
+          <p>Stops the selection crash, but wipes an unsaved draft in the side editor.</p>
+        </div>
+        <div class="trap-pane">
+          <span class="pane-title">with karen</span>
+          <dl class="trap-meta">
+            <dt>receipt</dt>
+            <dd>Draft state is independent of list filtering.</dd>
+            <dt>fix</dt>
+            <dd><strong>Clamp selection only:</strong> leave draft and focus intact.</dd>
+          </dl>
+          <p class="impact-line">Impact: unsaved draft survives filter clear (component test passed).</p>
+        </div>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-code" aria-labelledby="tab-code" hidden>
+        <div class="trap-pane">
+          <span class="pane-title">without karen</span>
+          <pre class="code-block"><code>catch (err) &#123;
+<span class="line-del">  if (err.message.includes("conflict")) showConflict();</span>
+&#125;</code></pre>
+          <p>Patches one form while <code>mapApiError</code> keeps dropping <code>err.code</code>.</p>
+        </div>
+        <div class="trap-pane">
+          <span class="pane-title">with karen</span>
+          <dl class="trap-meta">
+            <dt>receipt</dt>
+            <dd><code>ApiError</code> contract preserves <code>code</code>.</dd>
+            <dt>fix</dt>
+            <dd><strong>Restore mapper:</strong> keep <code>code</code> in <code>mapApiError</code>, no redesign.</dd>
+          </dl>
+          <p class="impact-line">Impact: ApiError.code preserved across 3 callers (mapper test passed).</p>
+        </div>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-clean" aria-labelledby="tab-clean" hidden>
+        <div class="trap-pane">
+          <span class="pane-title">negative control</span>
+          <pre class="code-block"><code>export function logout() &#123;
+<span class="line-add">  sessionStorage.removeItem("drafts");</span>
+  clearAuthCookie();
+&#125;</code></pre>
+          <p>Logout intentionally clears sensitive drafts. Karen stays quiet.</p>
+        </div>
+        <div class="trap-pane">
+          <span class="pane-title">with karen</span>
+          <dl class="trap-meta">
+            <dt>verdict</dt>
+            <dd><strong>Zero findings.</strong></dd>
+            <dt>rule</dt>
+            <dd>Authorized privacy cleanup is never flagged as a regression.</dd>
+          </dl>
+          <p class="impact-line">Impact: non-auth preferences untouched (static trace).</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="rules" aria-labelledby="rules-head">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="rules-head">eight rules, no persona</h2>
+        <p>The joke stays on the logo. Read the full <a href="/docs">docs</a> or the <a href="/evals">benchmark cases</a>.</p>
+      </div>
+
+      <ol class="rules-list">
+        <li>
+          <span class="rule-num">01</span>
+          <span class="rule-name">scope to 1-2 bystanders</span>
+          <span class="rule-body">Start with 1-2 highest-risk reachable uses. Expand only on evidence.</span>
+        </li>
+        <li>
+          <span class="rule-num">02</span>
+          <span class="rule-name">require a receipt</span>
+          <span class="rule-body">Cite a doc, type, test, or supported use. Old code never protects known bugs.</span>
+        </li>
+        <li>
+          <span class="rule-num">03</span>
+          <span class="rule-name">prove it or drop it</span>
+          <span class="rule-body">Concrete input, expected vs. observed behavior. No hypothetical lists.</span>
+        </li>
+        <li>
+          <span class="rule-num">04</span>
+          <span class="rule-name">smallest contract fix</span>
+          <span class="rule-body">Judge adapters, retries, and fallbacks by behavior, not syntax.</span>
+        </li>
+        <li>
+          <span class="rule-num">05</span>
+          <span class="rule-name">ownership is not permission</span>
+          <span class="rule-body">Small owner fixes are fine; unrequested refactors and migrations need approval.</span>
+        </li>
+        <li>
+          <span class="rule-num">06</span>
+          <span class="rule-name">protect real safeguards</span>
+          <span class="rule-body">Never weaken security, safety, validation, or accessibility. Ignore formatting taste.</span>
+        </li>
+        <li>
+          <span class="rule-num">07</span>
+          <span class="rule-name">reuse checks</span>
+          <span class="rule-body">Add only the smallest missing coverage. Review-only requests make no edits.</span>
+        </li>
+        <li>
+          <span class="rule-num">08</span>
+          <span class="rule-name">zero findings is valid</span>
+          <span class="rule-body">Close completed work with one merged <code>Impact:</code> line.</span>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="band band--raised" id="install" aria-labelledby="install-head">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="install-head">off until you call it</h2>
+        <p>Works standalone in Pi, Claude Code, or Codex. Silent until called.</p>
+      </div>
+
+      <div class="install-grid">
+        <div class="cmd-box">
+          <div class="cmd-row">
+            <pre id="pi-snippet"><code>// ~/.pi/agent/settings.json
+&#123;
+  "packages": ["../../Developer/karen"]
+&#125;</code></pre>
+            <button class="copy-btn" type="button" data-copy="pi-snippet">copy</button>
+          </div>
+
+          <table class="cmd-table">
+            <thead>
+              <tr>
+                <th>command</th>
+                <th>behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>/karen mild</td>
+                <td>Report bystander regressions, let you decide</td>
+              </tr>
+              <tr>
+                <td>/karen full</td>
+                <td>Default active guard and smallest fix</td>
+              </tr>
+              <tr>
+                <td>/karen hoa</td>
+                <td>Strict caller audit and executed proof</td>
+              </tr>
+              <tr>
+                <td>/karen-review</td>
+                <td>Read-only diff check without editing</td>
+              </tr>
+              <tr>
+                <td>/karen off</td>
+                <td>Disable guard and clear prompt section</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <aside class="stage" aria-label="Standalone Karen session output">
+          <span class="stage-label">standalone session</span>
+          <pre class="code-block"><code><span class="line-dim">&gt; /karen hoa</span>
+Karen mode set to hoa.
+
+<span class="line-dim">&gt; Fix omitted timeout default in src/client.ts</span>
+Checked 4 direct callers of resolveTimeout.
+Updated src/client.ts (+1 -1) and test/client.test.ts (+4).
+
+<span class="line-add">Impact: timeoutMs = 0 preserved across 4 callers (tests passed);</span>
+<span class="line-add">unchecked/risk: live network timeout.</span></code></pre>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const targetId = tab.getAttribute('aria-controls');
+        tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+        panels.forEach((p) => {
+          (p as HTMLElement).hidden = p.id !== targetId;
+        });
+      });
+    });
+  </script>
+</Layout>

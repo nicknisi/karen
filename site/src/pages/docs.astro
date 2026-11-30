@@ -1,0 +1,126 @@
+---
+import fs from "node:fs";
+import path from "node:path";
+import Layout from "../layouts/Layout.astro";
+
+const skillPath = path.resolve(process.cwd(), "..", "skills", "karen", "SKILL.md");
+const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
+---
+<Layout
+  title="docs - karen compatibility guard"
+  description="Usage, commands, levels (mild, full, hoa), environment flags, and the verbatim SKILL.md ruleset."
+  current="docs"
+>
+  <section class="page-hero">
+    <div class="container">
+      <h1>usage and rules</h1>
+      <p class="lead">Karen is a standalone compatibility guard. Everything the agent sees comes from one file, <code class="inline-code">skills/karen/SKILL.md</code>.</p>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="container">
+      <div class="section-head">
+        <h2>levels and commands</h2>
+        <p>Starts <code class="inline-code">off</code> so it never hijacks a session. Toggle a level for the current session or save a default.</p>
+      </div>
+
+      <div class="install-grid">
+        <div class="cmd-box">
+          <table class="cmd-table">
+            <thead>
+              <tr>
+                <th>command</th>
+                <th>what it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>/karen</td>
+                <td>Enable <code>full</code> (or show status if already active)</td>
+              </tr>
+              <tr>
+                <td>/karen mild</td>
+                <td>Build as asked; report bystander regressions in a note</td>
+              </tr>
+              <tr>
+                <td>/karen full</td>
+                <td>Check 1-2 highest-risk bystanders and fix verified breaks</td>
+              </tr>
+              <tr>
+                <td>/karen hoa</td>
+                <td>Inspect all direct callers up front; require executed checks</td>
+              </tr>
+              <tr>
+                <td>/karen off</td>
+                <td>Disable Karen and clear its prompt section</td>
+              </tr>
+              <tr>
+                <td>/karen-review</td>
+                <td>One-shot compatibility review of the current diff (no edits)</td>
+              </tr>
+              <tr>
+                <td>/karen default &lt;mode&gt;</td>
+                <td>Save default startup mode in <code>~/.config/karen/config.json</code></td>
+              </tr>
+              <tr>
+                <td>stop karen</td>
+                <td>Standalone user message that turns Karen off</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="cmd-box">
+          <table class="cmd-table">
+            <thead>
+              <tr>
+                <th>env variable</th>
+                <th>effect</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>KAREN_DEFAULT_MODE</td>
+                <td>Override startup mode (<code>mild</code>, <code>full</code>, <code>hoa</code>, <code>off</code>)</td>
+              </tr>
+              <tr>
+                <td>KAREN_HIDE_STATUS</td>
+                <td>Set <code>1</code> to hide Pi status badge while rules stay active</td>
+              </tr>
+              <tr>
+                <td>KAREN_QUIET_STARTUP</td>
+                <td>Set <code>1</code> to suppress startup notifications</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="cmd-row">
+            <pre id="claude-snippet"><code># Claude Code / Codex / Agent Skills
+# Point at skills/karen/SKILL.md
+/karen &lt;task&gt;  # guard while working
+/karen         # review diff, no edits</code></pre>
+            <button class="copy-btn" type="button" data-copy="claude-snippet">copy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band--raised">
+    <div class="container">
+      <div class="section-head">
+        <h2>standalone, or beside other skills</h2>
+        <p>Karen needs no companion skill. If you also run another skill such as Ponytail, both keep separate prompt sections and merge into one closing footer.</p>
+      </div>
+
+      <div class="source-wrap">
+        <div class="source-bar">
+          <span class="pane-title">verbatim source: skills/karen/SKILL.md</span>
+          <button class="copy-btn" type="button" data-copy="skill-source">copy skill.md</button>
+        </div>
+        <pre class="code-block" id="skill-source"><code>{rawSkill}</code></pre>
+      </div>
+    </div>
+  </section>
+</Layout>

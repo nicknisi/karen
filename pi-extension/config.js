@@ -3,11 +3,13 @@ import os from "node:os";
 import path from "node:path";
 
 export const DEFAULT_MODE = "off";
-export const RUNTIME_MODES = ["off", "on"];
+export const ACTIVE_LEVELS = ["mild", "full", "hoa"];
+export const RUNTIME_MODES = ["off", ...ACTIVE_LEVELS];
 
 export function normalizeMode(mode) {
   if (typeof mode !== "string") return null;
   const normalized = mode.trim().toLowerCase();
+  if (normalized === "on") return "full";
   return RUNTIME_MODES.includes(normalized) ? normalized : null;
 }
 

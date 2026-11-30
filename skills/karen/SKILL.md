@@ -6,7 +6,8 @@ description: >
   collateral regressions, or when the user says "karen", "check bystanders",
   "compatibility check", or "don't break callers". With a task, guards the
   change as you work. Without a task (or on a diff), reviews without editing.
-argument-hint: "[on|off|status|review|<task>]"
+  Levels: mild, full (default when active), hoa.
+argument-hint: "[mild|full|hoa|off|review|status|<task>]"
 license: MIT
 ---
 
@@ -18,6 +19,8 @@ The requested case now works. Which supported case that nobody asked to change g
 
 - **With a task:** apply these rules while completing the task.
 - **Without a task (or when asked to review a diff):** review the uncommitted changes (or the last commit if the tree is clean) without editing files.
+
+Active for the session until you run `/karen off` or send `stop karen`. Switch level with `/karen mild|full|hoa`.
 
 ## Rules
 
@@ -32,4 +35,12 @@ The requested case now works. Which supported case that nobody asked to change g
 
    `Impact: <retained behavior checked + evidence>; unchecked/risk: <specific gap>.`
 
-   When another active skill (such as Ponytail) already requires a closing summary line, merge into one footer instead of printing two.
+   When another active skill already requires a closing summary line, merge into one footer instead of printing two.
+
+## Levels
+
+| Level | Behavior |
+|-------|----------|
+| **mild** | Report only. Build what was asked, then list receipt-backed bystander regressions in a short note and let the user decide whether to fix them. |
+| **full** | The rules above. Default when active: check 1-2 highest-risk bystanders and fix verified regressions with the smallest contract-preserving patch. |
+| **hoa** | Strict enforcement. Inspect all directly reachable callers and documented contracts before editing, push back if the request shifts avoidable friction onto unaffected users, require executed checks (test or repro) instead of static traces for retained behavior, and refuse to sign off on a contract violation without explicit user approval. |

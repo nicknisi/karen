@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ACTIVE_LEVELS,
   DEFAULT_MODE,
   RUNTIME_MODES,
   getDefaultMode,
@@ -15,15 +16,37 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_PATH = path.join(__dirname, "..", "skills", "karen", "SKILL.md");
 
-const COMMAND_DESCRIPTION = "Compatibility guard: on, off, review, status, default <on|off>";
+const COMMAND_DESCRIPTION = `Compatibility guard: ${RUNTIME_MODES.join("|")}, review, status, default <mode>`;
 
 export function stripFrontmatter(markdown) {
   return String(markdown || "").replace(/^---[\s\S]*?---\s*/, "").trim();
 }
 
-export function getKarenInstructions(skillPath = SKILL_PATH) {
-  const body = stripFrontmatter(fs.readFileSync(skillPath, "utf8"));
-  return `KAREN MODE ACTIVE\n\n${body}`;
+export function filterSkillBodyForMode(markdown, mode = "full") {
+  const effective = normalizeMode(mode);
+  const activeLevel = effective && effective !== "off" ? effective : "full";
+  const body = stripFrontmatter(markdown);
+
+  return body
+    .split(/\r?\n/)
+    .filter((line) => {
+      const tableLabel = line.match(/^\|\s*\*\*(.+?)\*\*\s*\|/);
+      if (tableLabel) {
+        const labelMode = normalizeMode(tableLabel[1].trim());
+        if (labelMode && ACTIVE_LEVELS.includes(labelMode)) {
+          return labelMode === activeLevel;
+        }
+      }
+      return true;
+    })
+    .join("\n");
+}
+
+export function getKarenInstructions(mode = "full", skillPath = SKILL_PATH) {
+  const effective = normalizeMode(mode);
+  const activeLevel = effective && effective !== "off" ? effective : "full";
+  const body = filterSkillBodyForMode(fs.readFileSync(skillPath, "utf8"), activeLevel);
+  return `KAREN MODE ACTIVE - level: ${activeLevel}\n\n${body}`;
 }
 
 export function completeKarenArgs(prefix) {
@@ -52,12 +75,13 @@ export function resolveSessionMode(entries, fallbackMode = DEFAULT_MODE) {
 }
 
 export function parseKarenCommand(text, defaultMode = DEFAULT_MODE, currentMode = null) {
+  const fallback = normalizeMode(defaultMode) || DEFAULT_MODE;
   const raw = String(text || "").trim();
   const normalizedText = raw.toLowerCase();
 
   if (!normalizedText) {
-    if (currentMode === "on") return { type: "status" };
-    return { type: "set-mode", mode: "on" };
+    if (currentMode && currentMode !== "off") return { type: "status" };
+    return { type: "set-mode", mode: fallback === "off" ? "full" : fallback };
   }
 
   const match = raw.match(/^(\S+)(?:\s+([\s\S]*))?$/);
@@ -99,13 +123,16 @@ export default function karenExtension(pi) {
       return;
     }
 
-    if (currentMode !== "on") {
+    if (!currentMode || currentMode === "off") {
       c.ui.setStatus("karen", undefined);
       return;
     }
 
     const indicator = isActive ? theme.fg("accent", "●") : theme.fg("dim", "○");
-    c.ui.setStatus("karen", indicator + " " + theme.fg("muted", "karen: ") + theme.fg("text", "ON"));
+    c.ui.setStatus(
+      "karen",
+      indicator + " " + theme.fg("muted", "karen: ") + theme.fg("text", currentMode.toUpperCase()),
+    );
   }
 
   function setMode(mode, ctx) {
@@ -170,7 +197,7 @@ export default function karenExtension(pi) {
         return;
       }
 
-      ctx?.ui?.notify?.("Usage: /karen [on|off|review|status|default on|default off]", "warning");
+      ctx?.ui?.notify?.("Usage: /karen [mild|full|hoa|off|review|status|default <mode>]", "warning");
     },
   });
 
@@ -181,7 +208,7 @@ export default function karenExtension(pi) {
 
   pi.on("input", async (event, ctx) => {
     if (event?.source === "extension") return;
-    if (currentMode === "on" && isDeactivationCommand(event?.text)) {
+    if (currentMode !== "off" && isDeactivationCommand(event?.text)) {
       setMode("off", ctx);
     }
   });
@@ -196,8 +223,8 @@ export default function karenExtension(pi) {
     configuredDefaultMode = getDefaultMode();
     hideStatus = getHideStatus();
     restoreSessionMode(ctx);
-    if (currentMode === "on" && !getQuietStartup()) {
-      ctx?.ui?.notify?.("Karen active: compatibility guard enabled.", "info");
+    if (currentMode !== "off" && !getQuietStartup()) {
+      ctx?.ui?.notify?.(`Karen loaded: ${currentMode}`, "info");
     }
   });
 
@@ -218,14 +245,14 @@ export default function karenExtension(pi) {
   });
 
   pi.on("before_agent_start", async (event) => {
-    if (currentMode !== "on") {
+    if (!currentMode || currentMode === "off") {
       if (event?.systemPromptOptions?.sections) {
         delete event.systemPromptOptions.sections.karen;
       }
       return;
     }
 
-    const instructions = getKarenInstructions();
+    const instructions = getKarenInstructions(currentMode);
     const sections = event?.systemPromptOptions?.sections;
     if (sections && typeof sections === "object") {
       sections.karen = instructions;
@@ -241,4 +268,4 @@ export default function karenExtension(pi) {
   });
 }
 
-export { DEFAULT_MODE, RUNTIME_MODES, getDefaultMode, writeDefaultMode };
+export { ACTIVE_LEVELS, DEFAULT_MODE, RUNTIME_MODES, getDefaultMode, writeDefaultMode };

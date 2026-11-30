@@ -15,6 +15,7 @@ import {
 } from "../config.js";
 import karenExtension, {
   completeKarenArgs,
+  filterSkillBodyForMode,
   getKarenInstructions,
   parseKarenCommand,
   resolveSessionMode,
@@ -52,10 +53,13 @@ describe("config", () => {
     assert.equal(getDefaultMode(), "off");
   });
 
-  it("normalizes modes and rejects unknown values", () => {
-    assert.equal(normalizeMode(" ON "), "on");
+  it("normalizes levels, maps 'on' to 'full', and rejects unknown values", () => {
+    assert.equal(normalizeMode("mild"), "mild");
+    assert.equal(normalizeMode(" FULL "), "full");
+    assert.equal(normalizeMode("HOA"), "hoa");
+    assert.equal(normalizeMode("on"), "full");
     assert.equal(normalizeMode("off"), "off");
-    assert.equal(normalizeMode("hoa"), null);
+    assert.equal(normalizeMode("manager"), null);
     assert.equal(normalizeMode(null), null);
   });
 
@@ -64,12 +68,12 @@ describe("config", () => {
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(cfgPath, JSON.stringify({ hideStatus: true }), "utf8");
 
-    assert.equal(writeDefaultMode("on"), "on");
-    assert.equal(getDefaultMode(), "on");
+    assert.equal(writeDefaultMode("hoa"), "hoa");
+    assert.equal(getDefaultMode(), "hoa");
     assert.equal(getHideStatus(), true);
 
-    process.env.KAREN_DEFAULT_MODE = "off";
-    assert.equal(getDefaultMode(), "off");
+    process.env.KAREN_DEFAULT_MODE = "mild";
+    assert.equal(getDefaultMode(), "mild");
     assert.equal(writeDefaultMode("invalid"), null);
   });
 
@@ -94,19 +98,23 @@ describe("config", () => {
 });
 
 describe("command parsing & completions", () => {
-  it("toggles on when off and shows status when already on", () => {
-    assert.deepEqual(parseKarenCommand("", "off", "off"), { type: "set-mode", mode: "on" });
-    assert.deepEqual(parseKarenCommand("", "off", "on"), { type: "status" });
+  it("switches to full (or configured active default) when off and shows status when active", () => {
+    assert.deepEqual(parseKarenCommand("", "off", "off"), { type: "set-mode", mode: "full" });
+    assert.deepEqual(parseKarenCommand("", "hoa", "off"), { type: "set-mode", mode: "hoa" });
+    assert.deepEqual(parseKarenCommand("", "off", "mild"), { type: "status" });
   });
 
-  it("parses subcommands and rejects invalid args", () => {
-    assert.deepEqual(parseKarenCommand("on"), { type: "set-mode", mode: "on" });
+  it("parses levels, subcommands, and rejects invalid args", () => {
+    assert.deepEqual(parseKarenCommand("mild"), { type: "set-mode", mode: "mild" });
+    assert.deepEqual(parseKarenCommand("full"), { type: "set-mode", mode: "full" });
+    assert.deepEqual(parseKarenCommand("hoa"), { type: "set-mode", mode: "hoa" });
+    assert.deepEqual(parseKarenCommand("on"), { type: "set-mode", mode: "full" });
     assert.deepEqual(parseKarenCommand("off"), { type: "set-mode", mode: "off" });
     assert.deepEqual(parseKarenCommand("status"), { type: "status" });
     assert.deepEqual(parseKarenCommand("review src/api.ts"), { type: "review", args: "src/api.ts" });
-    assert.deepEqual(parseKarenCommand("default on"), { type: "set-default", mode: "on" });
-    assert.equal(parseKarenCommand("default hoa").type, "invalid");
-    assert.equal(parseKarenCommand("on extra").type, "invalid");
+    assert.deepEqual(parseKarenCommand("default hoa"), { type: "set-default", mode: "hoa" });
+    assert.equal(parseKarenCommand("default bogus").type, "invalid");
+    assert.equal(parseKarenCommand("hoa extra").type, "invalid");
     assert.equal(parseKarenCommand("unknown").type, "invalid");
   });
 
@@ -114,11 +122,11 @@ describe("command parsing & completions", () => {
     const all = completeKarenArgs("");
     assert.deepEqual(
       all.map((c) => c.value),
-      ["off", "on", "review", "status", "default off", "default on"],
+      ["off", "mild", "full", "hoa", "review", "status", "default off", "default mild", "default full", "default hoa"],
     );
     assert.deepEqual(
       completeKarenArgs("def").map((c) => c.value),
-      ["default off", "default on"],
+      ["default off", "default mild", "default full", "default hoa"],
     );
     assert.equal(completeKarenArgs("zzz"), null);
   });
@@ -127,20 +135,28 @@ describe("command parsing & completions", () => {
 describe("session state & instructions", () => {
   it("reads the latest karen-mode custom entry from branch", () => {
     const entries = [
-      { type: "custom", customType: "karen-mode", data: { mode: "on" } },
+      { type: "custom", customType: "karen-mode", data: { mode: "hoa" } },
       { type: "custom", customType: "other", data: { mode: "off" } },
-      { type: "custom", customType: "karen-mode", data: { mode: "off" } },
+      { type: "custom", customType: "karen-mode", data: { mode: "mild" } },
     ];
-    assert.equal(resolveSessionMode(entries, "on"), "off");
-    assert.equal(resolveSessionMode([], "on"), "on");
+    assert.equal(resolveSessionMode(entries, "off"), "mild");
+    assert.equal(resolveSessionMode([], "hoa"), "hoa");
   });
 
-  it("loads SKILL.md without YAML frontmatter", () => {
-    const instructions = getKarenInstructions();
-    assert.match(instructions, /^KAREN MODE ACTIVE\n\n# Karen/);
-    assert.doesNotMatch(instructions, /argument-hint:/);
-    assert.match(instructions, /Ownership is not authorization/);
+  it("loads SKILL.md without frontmatter and filters the Levels table to the active level", () => {
+    const hoa = getKarenInstructions("hoa");
+    assert.match(hoa, /^KAREN MODE ACTIVE - level: hoa\n\n# Karen/);
+    assert.doesNotMatch(hoa, /argument-hint:/);
+    assert.match(hoa, /\|\s*\*\*hoa\*\*\s*\|/);
+    assert.doesNotMatch(hoa, /\|\s*\*\*mild\*\*\s*\|/);
+    assert.doesNotMatch(hoa, /\|\s*\*\*full\*\*\s*\|/);
+
+    const mild = getKarenInstructions("mild");
+    assert.match(mild, /\|\s*\*\*mild\*\*\s*\|/);
+    assert.doesNotMatch(mild, /\|\s*\*\*hoa\*\*\s*\|/);
+
     assert.equal(stripFrontmatter("---\nname: x\n---\n\nHello"), "Hello");
+    assert.equal(filterSkillBodyForMode("| **mild** | a |\n| **hoa** | b |", "hoa"), "| **hoa** | b |");
   });
 });
 
@@ -187,7 +203,7 @@ describe("extension lifecycle", () => {
     return { commands, appended, sent, notifications, statuses, ctx, emit };
   }
 
-  it("starts off silently and injects sections.karen only when on", async () => {
+  it("starts off silently, toggles levels cleanly, and injects sections.karen only when active", async () => {
     const h = createHarness();
     await h.emit("session_start");
     assert.equal(h.notifications.length, 0);
@@ -198,17 +214,19 @@ describe("extension lifecycle", () => {
     assert.equal("karen" in sections, false);
     assert.equal(sections.ponytail, "PONYTAIL");
 
-    await h.commands.get("karen").handler("on", h.ctx);
-    assert.equal(h.appended.at(-1).data.mode, "on");
-    assert.match(h.statuses.get("karen"), /karen: ON/);
+    await h.commands.get("karen").handler("hoa", h.ctx);
+    assert.equal(h.appended.at(-1).data.mode, "hoa");
+    assert.match(h.statuses.get("karen"), /karen: HOA/);
 
     await h.emit("before_agent_start", { systemPromptOptions: { sections } });
-    assert.match(sections.karen, /KAREN MODE ACTIVE/);
+    assert.match(sections.karen, /KAREN MODE ACTIVE - level: hoa/);
+    assert.match(sections.karen, /\*\*hoa\*\*/);
+    assert.doesNotMatch(sections.karen, /\*\*mild\*\*/);
     assert.equal(sections.ponytail, "PONYTAIL");
 
     // Fallback for hosts without systemPromptOptions.sections
     const strOut = await h.emit("before_agent_start", { systemPrompt: "BASE" });
-    assert.match(strOut.systemPrompt, /^BASE\n\nKAREN MODE ACTIVE/);
+    assert.match(strOut.systemPrompt, /^BASE\n\nKAREN MODE ACTIVE - level: hoa/);
 
     const arrOut = await h.emit("before_agent_start", { systemPrompt: ["BASE"] });
     assert.equal(arrOut.systemPrompt.length, 2);

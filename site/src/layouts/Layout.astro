@@ -1,0 +1,74 @@
+---
+import "../styles/site.css";
+
+interface Props {
+  title: string;
+  description: string;
+  current?: "home" | "docs" | "evals";
+}
+
+const { title, description, current = "home" } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title}</title>
+  <meta name="description" content={description}>
+  <link rel="icon" href="/karen.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;500&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="nav-pill" aria-label="Primary">
+      <a class="brand" href="/">
+        <img src="/karen.svg" alt="" width="28" height="28">
+        <span>karen</span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="/docs" aria-current={current === "docs" ? "page" : undefined}>docs</a></li>
+        <li><a href="/evals" aria-current={current === "evals" ? "page" : undefined}>evals</a></li>
+        <li><a href="/#install">install</a></li>
+      </ul>
+      <a class="btn btn--primary btn--sm" href="/#install">get karen</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <slot />
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="colophon">
+        <img src="/karen.svg" alt="" width="48" height="48">
+        <p>MIT licensed, standalone compatibility guard for AI coding agents. Zero runtime dependencies.</p>
+      </div>
+      <ul class="footer-links">
+        <li><a href="/">home</a></li>
+        <li><a href="/docs">docs</a></li>
+        <li><a href="/evals">evals</a></li>
+        <li><a href="https://ponytail.dev">ponytail.dev</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll('[data-copy]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-copy');
+        const src = id ? document.getElementById(id) : null;
+        if (!src || !navigator.clipboard) return;
+        try {
+          await navigator.clipboard.writeText((src.textContent || '').trim());
+          btn.textContent = 'copied';
+          setTimeout(() => { btn.textContent = 'copy'; }, 1400);
+        } catch {}
+      });
+    });
+  </script>
+</body>
+</html>

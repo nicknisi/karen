@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  A tight compatibility guard for AI coding agents. Companion to <a href="https://ponytail.dev">Ponytail</a>.
+  A standalone compatibility guard for AI coding agents. Zero dependencies, works on its own or alongside other skills like <a href="https://ponytail.dev">Ponytail</a>.
 </p>
 
 ---
@@ -34,6 +34,14 @@ Inspired by the Urban Dictionary archetype ("makes solutions to others' problems
 7. **Reuse checks.** Add only the smallest missing coverage for risky requested and retained behavior. Review-only requests authorize no edits.
 8. **Zero findings is valid.** End completed coding or review tasks with one merged line: `Impact: <retained behavior + evidence>; unchecked/risk: <specific gap>.`
 
+## Levels
+
+| Level | Command | Behavior |
+|---|---|---|
+| **mild** | `/karen mild` | Report only. Build what was asked, flag receipt-backed bystander regressions in a short note, and let you decide. |
+| **full** | `/karen` or `/karen full` | Default when active. Check 1-2 highest-risk bystanders and fix verified regressions with the smallest patch. |
+| **hoa** | `/karen hoa` | Strict enforcement. Inspect all direct callers up front, push back if the ask shifts avoidable friction onto unaffected users, require executed checks (not static traces), and refuse sign-off on contract violations without explicit approval. |
+
 ## Install
 
 ### Pi
@@ -52,16 +60,17 @@ Karen defaults to **`off`** so it never hijacks a session until you want it.
 
 | Command | What it does |
 |---|---|
-| `/karen` | Toggle on (or show status when already on) |
-| `/karen on` / `/karen off` | Turn Karen on or off for this session |
-| `/karen status` | Show current session mode and configured default |
-| `/karen default on\|off` | Save default startup mode (`~/.config/karen/config.json`) |
+| `/karen` | Enable `full` (or show status when already active) |
+| `/karen mild\|full\|hoa` | Switch active guard level for this session |
+| `/karen off` | Turn Karen off and remove its prompt section |
+| `/karen status` | Show current session level and configured default |
+| `/karen default mild\|full\|hoa\|off` | Save default startup mode (`~/.config/karen/config.json`) |
 | `/karen-review` | One-shot compatibility review of the current diff (no edits) |
 | `stop karen` | Deactivate Karen from a standalone message |
 
 Environment overrides:
 
-- `KAREN_DEFAULT_MODE=on|off` (highest priority)
+- `KAREN_DEFAULT_MODE=mild|full|hoa|off` (highest priority)
 - `KAREN_HIDE_STATUS=1` (hide status-bar badge while keeping rules active)
 - `KAREN_QUIET_STARTUP=1` (silence startup notifications)
 
@@ -72,9 +81,9 @@ Point your host at `./skills/karen/SKILL.md` (or load this repo as a Claude plug
 - `/karen <task>` - guard the task as you work.
 - `/karen` - review uncommitted changes (or the last commit) without editing.
 
-## Pairing with Ponytail
+## Using with other skills (optional)
 
-Run Ponytail to write the smallest diff, and toggle `/karen on` (or run `/karen-review` before committing) to verify that the minimal diff did not quietly break an unaffected caller or contract. Both extensions inject separate prompt sections (`sections.ponytail` and `sections.karen`) so prompt caching stays intact, and Rule 8 merges Karen's closing `Impact:` line into Ponytail's footer.
+Karen works completely standalone. If you also run another skill like [Ponytail](https://ponytail.dev), both stay out of each other's way: Karen injects its own prompt section (`sections.karen`) to preserve prompt caching, and Rule 8 merges its closing `Impact:` line into any existing skill footer so you never read two summaries.
 
 ## Benchmarks
 

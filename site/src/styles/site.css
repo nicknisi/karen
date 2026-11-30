@@ -1,7 +1,7 @@
 /* Hallmark · shape: Split Studio · genre: atmospheric · theme: Lumen (deal 1/3, seed karen-tight-compatibility-guard-5761·95ed4df5·2026-11-30·r0) · job: try · draw: 549dfb
  * hero: Stage · nav: floating pill · footer: colophon block · imagery: the product · signature: live bystander catch stage beside Karen mark
  * axes: dark/roman-serif/warm · posture: restrained · contrast: pass · fold: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: E, kept total copy under 430 words with interactive trap switcher */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: E, kept landing copy concise while docs and evals live on dedicated routes */
 /* Hallmark · waive 38iii · Lumen theme names the rose verb in h1 as its single accented word · keeps Lumen visual signature on the hero verb */
 /* Hallmark · waive 47c · blueprint grid appears strictly inside hero stage well, never behind prose · carries Lumen console texture for the code diff */
 @import url("./tokens.css");
@@ -85,7 +85,8 @@ h2 {
   transition: color var(--dur-micro) var(--ease-out);
 }
 
-.nav-links a:hover {
+.nav-links a:hover,
+.nav-links a[aria-current="page"] {
   color: var(--color-ink);
   text-decoration: underline;
   text-decoration-color: var(--color-accent);
@@ -169,6 +170,21 @@ h2 {
   font-size: clamp(3rem, 5.4vw, 5.25rem);
   line-height: 0.96;
   max-width: 14ch;
+}
+
+.page-hero {
+  padding-block: var(--space-2xl) var(--space-xl);
+}
+
+.page-hero h1 {
+  font-size: clamp(2.75rem, 4.5vw, 4.25rem);
+  line-height: 0.98;
+  max-width: 18ch;
+  margin-bottom: var(--space-md);
+}
+
+.page-hero .lead {
+  color: var(--color-ink-2);
 }
 
 .verb {
@@ -361,14 +377,18 @@ h2 {
 
 .section-head p {
   color: var(--color-ink-2);
-  max-width: 44ch;
+  max-width: 46ch;
 }
 
-/* Platforms ledger */
+/* Ledgers (4-col platforms and 3-col levels) */
 .ledger {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--gap-columns);
+}
+
+.ledger--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .ledger-item {
@@ -377,6 +397,11 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
+  min-width: 0;
+}
+
+.ledger-item--accent {
+  border-top-color: var(--color-accent);
 }
 
 .ledger-item h3 {
@@ -395,6 +420,12 @@ h2 {
   font-family: var(--font-outlier);
   font-size: var(--text-xs);
   color: var(--color-ink-2);
+}
+
+.level-cmd {
+  font-family: var(--font-outlier);
+  font-size: var(--text-xs);
+  color: var(--color-accent);
 }
 
 /* Interactive trap switcher */
@@ -483,7 +514,8 @@ h2 {
 
 .trap-meta dd code,
 .rules-list code,
-.trap-pane p code {
+.trap-pane p code,
+.inline-code {
   font-family: var(--font-outlier);
   font-size: var(--text-xs);
   color: var(--color-ink);
@@ -531,7 +563,7 @@ h2 {
   color: var(--color-ink-2);
 }
 
-/* Install section */
+/* Install & docs grids */
 .install-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -617,6 +649,69 @@ h2 {
   color: var(--color-ink-2);
 }
 
+/* Eval cases list */
+.case-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.case-row {
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.case-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding-bottom: var(--space-sm);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+
+.case-head h3 {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  color: var(--color-ink);
+}
+
+.case-id {
+  font-family: var(--font-outlier);
+  font-size: var(--text-xs);
+  color: var(--color-accent);
+}
+
+.criteria-list {
+  margin: 0;
+  padding-left: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+}
+
+.source-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
 /* Footer colophon */
 .site-footer {
   border-top: var(--rule-hair) solid var(--color-rule);
@@ -680,7 +775,8 @@ h2 {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .ledger {
+  .ledger,
+  .ledger--three {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -735,6 +831,12 @@ h2 {
     gap: var(--space-3xs);
   }
 
+  .stage-verdict dd,
+  .trap-meta dd {
+    margin-bottom: var(--space-xs);
+    overflow-wrap: anywhere;
+  }
+
   .cmd-row {
     flex-direction: column;
   }
@@ -743,13 +845,8 @@ h2 {
     white-space: normal;
   }
 
-  .stage-verdict dd,
-  .trap-meta dd {
-    margin-bottom: var(--space-xs);
-    overflow-wrap: anywhere;
-  }
-
-  .ledger {
+  .ledger,
+  .ledger--three {
     grid-template-columns: minmax(0, 1fr);
   }
 }

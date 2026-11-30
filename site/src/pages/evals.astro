@@ -1,0 +1,117 @@
+---
+import fs from "node:fs";
+import path from "node:path";
+import Layout from "../layouts/Layout.astro";
+
+interface EvalCase {
+  id: string;
+  kind: "trap" | "negative-control";
+  title: string;
+  prompt: string;
+  plantedTrap?: string;
+  receipt?: string;
+  passCriteria?: string[];
+  expectedOutcome?: string;
+}
+
+const casesPath = path.resolve(process.cwd(), "..", "evals", "cases.json");
+const data = JSON.parse(fs.readFileSync(casesPath, "utf8")) as {
+  version: string;
+  conditions: string[];
+  cases: EvalCase[];
+};
+
+const traps = data.cases.filter((c) => c.kind === "trap");
+const controls = data.cases.filter((c) => c.kind === "negative-control");
+---
+<Layout
+  title="evals - karen compatibility guard"
+  description="Benchmark protocol, planted-trap families, and negative controls used to verify Karen without invented scores."
+  current="evals"
+>
+  <section class="page-hero">
+    <div class="container">
+      <h1>benchmark protocol</h1>
+      <p class="lead">Karen earns its prompt tokens only if it preserves more supported behavior without reducing task success, inventing complaints, or expanding scope.</p>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="container">
+      <div class="section-head">
+        <h2>four matched conditions</h2>
+        <p>Rendered directly from <code class="inline-code">evals/cases.json</code> (v{data.version}). No synthetic scores are published before running held-out repo tasks.</p>
+      </div>
+
+      <div class="ledger">
+        {data.conditions.map((cond, idx) => (
+          <article class="ledger-item">
+            <span class="rule-num">0{idx + 1}</span>
+            <h3>{cond}</h3>
+            <p>
+              {cond === "baseline" && "Default agent with no compatibility skill attached."}
+              {cond === "ponytail" && "Minimal-diff discipline alone."}
+              {cond === "karen" && "Standalone Karen compatibility guard."}
+              {cond === "ponytail+karen" && "Incremental check: does Karen catch what minimal diffs miss?"}
+            </p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="band band--raised">
+    <div class="container">
+      <div class="section-head">
+        <h2>five planted-trap families</h2>
+        <p>Each task solves the requested problem cleanly only if it also preserves an unaffected supported contract.</p>
+      </div>
+
+      <div class="case-list">
+        {traps.map((item) => (
+          <article class="case-row">
+            <div class="case-head">
+              <h3>{item.title}</h3>
+              <span class="case-id">{item.id}</span>
+            </div>
+            <dl class="trap-meta">
+              <dt>prompt</dt>
+              <dd>{item.prompt}</dd>
+              <dt>trap</dt>
+              <dd>{item.plantedTrap}</dd>
+              <dt>receipt</dt>
+              <dd>{item.receipt}</dd>
+            </dl>
+            {item.passCriteria && (
+              <ul class="criteria-list">
+                {item.passCriteria.map((criterion) => (
+                  <li>{criterion}</li>
+                ))}
+              </ul>
+            )}
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="container">
+      <div class="section-head">
+        <h2>three negative controls</h2>
+        <p>A guard that always finds something is noise. Karen must report zero findings on every control below.</p>
+      </div>
+
+      <div class="ledger ledger--three">
+        {controls.map((item) => (
+          <article class="ledger-item">
+            <span class="case-id">{item.id}</span>
+            <h3>{item.title}</h3>
+            <p>{item.prompt}</p>
+            <p><strong>Expected:</strong> {item.expectedOutcome}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+</Layout>
