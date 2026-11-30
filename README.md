@@ -46,12 +46,12 @@ Inspired by the Urban Dictionary archetype ("makes solutions to others' problems
 
 ### Pi
 
-Add this package to `~/.pi/agent/settings.json` (or install from git once published):
+Add this package to `~/.pi/agent/settings.json`:
 
 ```json
 {
   "packages": [
-    "../../Developer/karen"
+    "git:github.com/nicknisi/karen"
   ]
 }
 ```

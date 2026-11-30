@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "description": "Compatibility guard for AI coding agents: catches collateral regressions to supported behavior outside the requested change.",
   "author": {
-    "name": "Nick Nisi"
+    "name": "Nick Nisi",
+    "url": "https://github.com/nicknisi"
   },
   "license": "MIT",
   "skills": [

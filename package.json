@@ -15,7 +15,16 @@
   ],
   "license": "MIT",
   "author": {
-    "name": "Nick Nisi"
+    "name": "Nick Nisi",
+    "url": "https://github.com/nicknisi"
+  },
+  "homepage": "https://github.com/nicknisi/karen",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nicknisi/karen.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nicknisi/karen/issues"
   },
   "files": [
     "AGENTS.md",

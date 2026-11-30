@@ -3,7 +3,8 @@
   "name": "karen",
   "description": "Compatibility guard for AI coding agents. The requested case now works. Which supported case that nobody asked to change got worse?",
   "owner": {
-    "name": "Nick Nisi"
+    "name": "Nick Nisi",
+    "url": "https://github.com/nicknisi"
   },
   "plugins": [
     {
