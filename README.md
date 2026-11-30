@@ -12,6 +12,10 @@
   A standalone compatibility guard for AI coding agents. Zero dependencies, works on its own or alongside other skills like <a href="https://ponytail.dev">Ponytail</a>.
 </p>
 
+<p align="center">
+  <a href="https://karen.nisi.sh"><strong>karen.nisi.sh</strong></a>
+</p>
+
 ---
 
 ## Why Karen exists
