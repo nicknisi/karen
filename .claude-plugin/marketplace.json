@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "karen",
-  "description": "Compatibility guard for AI coding agents. The requested case now works. Which supported case that nobody asked to change got worse?",
+  "description": "Show Me the Receipt - active completion gate for AI coding agents.",
   "owner": {
     "name": "Nick Nisi",
     "url": "https://github.com/nicknisi"
@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "karen",
-      "description": "Preserves supported behavior outside the requested change without false-positive nagging or scope creep.",
+      "description": "Refuses to let an agent close a turn with stale checks, weakened tests, failed-check sign-offs, or undisclosed stubs.",
       "source": "./",
       "category": "productivity"
     }

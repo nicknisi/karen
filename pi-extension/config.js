@@ -88,12 +88,6 @@ export function getQuietStartup() {
   return readConfigSafe().quietStartup === true;
 }
 
-export function getNoNudge() {
-  const envVal = parseBoolEnv(process.env.KAREN_NO_NUDGE);
-  if (envVal !== null) return envVal;
-  return readConfigSafe().noNudge === true;
-}
-
 export function writeDefaultMode(mode) {
   const normalized = normalizeMode(mode);
   if (!normalized) return null;

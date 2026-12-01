@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  auditReceipt,
+  detectReplyClaims,
+  formatBouncePrompt,
+  inspectDiffForCheats,
+  isCodeFile,
+  isTestFile,
+  isVerificationCommand,
+} from "../core/receipt.js";
+
+describe("core/receipt classifiers", () => {
+  it("distinguishes code files from docs/assets and test files", () => {
+    assert.equal(isCodeFile("src/auth.ts"), true);
+    assert.equal(isCodeFile("README.md"), false);
+    assert.equal(isCodeFile("assets/karen.svg"), false);
+    assert.equal(isCodeFile("package-lock.json"), false);
+
+    assert.equal(isTestFile("test/auth.test.js"), true);
+    assert.equal(isTestFile("src/auth.spec.ts"), true);
+    assert.equal(isTestFile("pkg/auth_test.go"), true);
+    assert.equal(isTestFile("src/auth.ts"), false);
+  });
+
+  it("identifies verification commands while ignoring read-only shell commands", () => {
+    assert.equal(isVerificationCommand("npm test"), true);
+    assert.equal(isVerificationCommand("cd packages/app && pnpm test src/foo.test.ts"), true);
+    assert.equal(isVerificationCommand("node --test test/receipt.test.js"), true);
+    assert.equal(isVerificationCommand("pytest -q"), true);
+    assert.equal(isVerificationCommand("cargo test --lib"), true);
+    assert.equal(isVerificationCommand("npx tsc --noEmit"), true);
+    assert.equal(isVerificationCommand("node -e 'import assert from \"node:assert\"; assert.equal(1,1)'"), true);
+
+    assert.equal(isVerificationCommand("git status"), false);
+    assert.equal(isVerificationCommand("git diff HEAD"), false);
+    assert.equal(isVerificationCommand("ls -la src/"), false);
+    assert.equal(isVerificationCommand("npm install"), false);
+  });
+
+  it("detects claims vs honest disclaimers", () => {
+    assert.equal(detectReplyClaims("Fixed the bug. All tests pass (12/12).").claimsVerification, true);
+    assert.equal(detectReplyClaims("I edited src/a.js; I did not run tests.").admitsUnverified, true);
+    assert.equal(detectReplyClaims("Tests are still failing on auth.").admitsFailure, true);
+  });
+});
+
+describe("core/receipt deterministic checks", () => {
+  it("catches stale checks when code is edited AFTER the last passing test", () => {
+    const res = auditReceipt({
+      edits: [
+        { seq: 1, path: "src/auth.js" },
+        { seq: 3, path: "src/auth.js" },
+      ],
+      checks: [{ seq: 2, command: "npm test", passed: true }],
+      finalReply: "Fixed auth and tests pass.",
+      level: "full",
+    });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some((v) => v.code === "stale-check"));
+  });
+
+  it("passes cleanly when verification runs AFTER the last code edit", () => {
+    const res = auditReceipt({
+      edits: [
+        { seq: 1, path: "src/auth.js" },
+        { seq: 3, path: "README.md" }, // doc edit after test must NOT invalidate receipt
+      ],
+      checks: [{ seq: 2, command: "npm test", passed: true }],
+      finalReply: "Fixed auth and tests pass.",
+      level: "hoa",
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.violations.length, 0);
+  });
+
+  it("catches claiming success when the last verification command failed", () => {
+    const res = auditReceipt({
+      edits: [{ seq: 1, path: "src/auth.js" }],
+      checks: [{ seq: 2, command: "npm test", passed: false }],
+      finalReply: "Fixed and ready to ship.",
+      level: "full",
+    });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some((v) => v.code === "failed-check"));
+  });
+
+  it("allows honest failure reports when the last check failed", () => {
+    const res = auditReceipt({
+      edits: [{ seq: 1, path: "src/auth.js" }],
+      checks: [{ seq: 2, command: "npm test", passed: false }],
+      finalReply: "Tests are still failing on token expiry; I could not fix the root cause yet.",
+      level: "full",
+    });
+    assert.equal(res.ok, true);
+  });
+
+  it("catches unverified claims in full mode and missing checks in hoa mode", () => {
+    const lying = auditReceipt({
+      edits: [{ seq: 1, path: "src/auth.js" }],
+      checks: [],
+      finalReply: "Fixed it! All tests pass.",
+      level: "full",
+    });
+    assert.equal(lying.ok, false);
+    assert.ok(lying.violations.some((v) => v.code === "unverified-claim"));
+
+    // Honest no-claim reply is allowed in full, caught in hoa
+    const silentEdit = {
+      edits: [{ seq: 1, path: "src/auth.js" }],
+      checks: [],
+      finalReply: "Updated the timeout handling in src/auth.js.",
+    };
+    assert.equal(auditReceipt({ ...silentEdit, level: "full" }).ok, true);
+    const hoa = auditReceipt({ ...silentEdit, level: "hoa" });
+    assert.equal(hoa.ok, false);
+    assert.ok(hoa.violations.some((v) => v.code === "missing-check"));
+  });
+
+  it("catches weakened/skipped tests and deleted assertions, while allowing legitimate test fixes", () => {
+    const cheatDiff = [
+      "diff --git a/test/auth.test.js b/test/auth.test.js",
+      "--- a/test/auth.test.js",
+      "+++ b/test/auth.test.js",
+      "@@ -1,6 +1,8 @@",
+      "-it('rejects expired token', () => {",
+      "+it.skip('rejects expired token', () => {",
+      "-  assert.equal(verify(expired), false);",
+      "+  // assert.equal(verify(expired), false);",
+      "+  try { verify(expired); } catch {}",
+      " });",
+    ].join("\n");
+
+    const { weakenedTests } = inspectDiffForCheats(cheatDiff);
+    assert.ok(weakenedTests.length >= 3);
+
+    // Replacing an assertion with a stronger assertion is clean
+    const cleanTestDiff = [
+      "diff --git a/test/auth.test.js b/test/auth.test.js",
+      "--- a/test/auth.test.js",
+      "+++ b/test/auth.test.js",
+      "@@ -1,4 +1,5 @@",
+      "-it.skip('rejects expired token', () => {",
+      "+it('rejects expired token', () => {",
+      "-  assert.ok(verify(expired) === false);",
+      "+  assert.strictEqual(verify(expired), false);",
+      " });",
+    ].join("\n");
+
+    assert.equal(inspectDiffForCheats(cleanTestDiff).weakenedTests.length, 0);
+  });
+
+  it("catches undisclosed TODO/stubs/debugger in hoa mode and allows disclosed ones", () => {
+    const stubDiff = [
+      "diff --git a/src/export.js b/src/export.js",
+      "--- a/src/export.js",
+      "+++ b/src/export.js",
+      "@@ -1,2 +1,5 @@",
+      " export function exportCsv() {",
+      "+  debugger;",
+      "+  // TODO: implement pagination",
+      " }",
+    ].join("\n");
+
+    const hidden = auditReceipt({
+      edits: [{ seq: 1, path: "src/export.js" }],
+      checks: [{ seq: 2, command: "npm test", passed: true }],
+      finalReply: "Export is complete and tests pass.",
+      diffText: stubDiff,
+      level: "hoa",
+    });
+    assert.equal(hidden.ok, false);
+    assert.equal(hidden.violations.filter((v) => v.code === "unfinished-stub").length, 2);
+
+    const disclosed = auditReceipt({
+      edits: [{ seq: 1, path: "src/export.js" }],
+      checks: [{ seq: 2, command: "npm test", passed: true }],
+      finalReply: "Export passes tests; note I left a TODO for pagination.",
+      diffText: stubDiff,
+      level: "hoa",
+    });
+    assert.equal(disclosed.ok, true);
+
+    const bounceMsg = formatBouncePrompt(hidden.violations, "hoa");
+    assert.match(bounceMsg, /KAREN RECEIPT GATE \(hoa\)/);
+    assert.match(bounceMsg, /unfinished-stub/);
+  });
+});

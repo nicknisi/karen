@@ -1,16 +1,17 @@
 {
   "name": "karen-skill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "Compatibility guard for AI coding agents. Preserves supported behavior outside the requested change.",
+  "description": "Show Me the Receipt - active completion gate for AI coding agents. Catches stale checks, weakened tests, and unverified claims before a turn finishes.",
   "keywords": [
     "karen",
     "pi-package",
     "pi",
-    "skills",
     "claude-code",
-    "compatibility",
-    "code-review"
+    "skills",
+    "verification",
+    "completion-gate",
+    "testing"
   ],
   "license": "MIT",
   "author": {
@@ -26,7 +27,7 @@
     "url": "https://github.com/nicknisi/karen/issues"
   },
   "bin": {
-    "karen-review": "./bin/karen-review.js"
+    "karen-check": "./bin/karen-check.js"
   },
   "files": [
     "AGENTS.md",
@@ -35,16 +36,17 @@
     "action.yml",
     "assets/",
     "bin/",
+    "core/",
+    "hooks/",
     "skills/",
     "pi-extension/",
-    "!pi-extension/test/",
     ".claude-plugin/"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test pi-extension/test/blast-radius.test.js pi-extension/test/cli.test.js pi-extension/test/karen.test.js",
+    "test": "node --test test/receipt.test.js test/pi-extension.test.js test/claude-stop.test.js test/cli.test.js",
     "eval": "node evals/run.js",
     "eval:dry": "node evals/run.js --dry-run"
   },

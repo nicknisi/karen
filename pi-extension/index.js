@@ -1,14 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analyzeBlastRadius, analyzeBlastRadiusAsync } from "./blast-radius.js";
+import { getDiffTextAsync } from "../core/git.js";
+import {
+  auditReceipt,
+  formatBouncePrompt,
+  inspectDiffForCheats,
+  isVerificationCommand,
+} from "../core/receipt.js";
 import {
   ACTIVE_LEVELS,
   DEFAULT_MODE,
   RUNTIME_MODES,
   getDefaultMode,
   getHideStatus,
-  getNoNudge,
   getQuietStartup,
   isDeactivationCommand,
   normalizeMode,
@@ -18,7 +23,13 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_PATH = path.join(__dirname, "..", "skills", "karen", "SKILL.md");
 
-const COMMAND_DESCRIPTION = `Compatibility guard: ${RUNTIME_MODES.join("|")}, review, scan, status, default <mode>`;
+export const MAX_BOUNCES = {
+  mild: 0,
+  full: 1,
+  hoa: 2,
+};
+
+const COMMAND_DESCRIPTION = `Receipt completion gate: ${RUNTIME_MODES.join("|")}, check, status, default <mode>`;
 
 export function stripFrontmatter(markdown) {
   return String(markdown || "").replace(/^---[\s\S]*?---\s*/, "").trim();
@@ -48,15 +59,14 @@ export function getKarenInstructions(mode = "full", skillPath = SKILL_PATH) {
   const effective = normalizeMode(mode);
   const activeLevel = effective && effective !== "off" ? effective : "full";
   const body = filterSkillBodyForMode(fs.readFileSync(skillPath, "utf8"), activeLevel);
-  return `KAREN MODE ACTIVE - level: ${activeLevel}\n\n${body}`;
+  return `KAREN RECEIPT GATE ACTIVE - level: ${activeLevel}\n\n${body}`;
 }
 
 export function completeKarenArgs(prefix) {
   const typed = String(prefix || "").trimStart().toLowerCase();
   const values = [
     ...RUNTIME_MODES,
-    "review",
-    "scan",
+    "check",
     "status",
     ...RUNTIME_MODES.map((m) => `default ${m}`),
   ].filter((v) => v.startsWith(typed));
@@ -92,8 +102,7 @@ export function parseKarenCommand(text, defaultMode = DEFAULT_MODE, currentMode 
   const rest = (match[2] || "").trim();
 
   if (primary === "status") return { type: "status" };
-  if (primary === "scan") return { type: "scan", baseRef: rest || null };
-  if (primary === "review") return { type: "review", args: rest };
+  if (primary === "check") return { type: "check", baseRef: rest || null };
 
   if (primary === "default") {
     const mode = normalizeMode(rest);
@@ -107,19 +116,47 @@ export function parseKarenCommand(text, defaultMode = DEFAULT_MODE, currentMode 
   return { type: "invalid", reason: "invalid-mode", mode: primary };
 }
 
+function extractMessageText(message) {
+  if (!message) return "";
+  if (typeof message.content === "string") return message.content;
+  if (Array.isArray(message.content)) {
+    return message.content
+      .filter((b) => b?.type === "text" && typeof b.text === "string")
+      .map((b) => b.text)
+      .join("\n");
+  }
+  return "";
+}
+
 export default function karenExtension(pi, deps = {}) {
-  const scanBlastRadiusAsync =
-    deps.analyzeBlastRadiusAsync ||
-    (deps.analyzeBlastRadius ? async (...a) => deps.analyzeBlastRadius(...a) : analyzeBlastRadiusAsync);
+  const readDiffAsync = deps.getDiffTextAsync || getDiffTextAsync;
 
   let currentMode = DEFAULT_MODE;
   let configuredDefaultMode = getDefaultMode();
   let hideStatus = getHideStatus();
-  let noNudge = getNoNudge();
   let isActive = false;
-  let nudgeBadge = null;
-  let scanSeq = 0;
   let lastCtx = null;
+
+  // Per-user-turn receipt ledger
+  let seq = 0;
+  let bounces = 0;
+  let inBounceContinuation = false;
+  let edits = [];
+  let checks = [];
+  let lastAssistantText = "";
+  let statusNote = null;
+  const inflightTools = new Map();
+
+  function resetLedger() {
+    seq = 0;
+    bounces = 0;
+    inBounceContinuation = false;
+    edits = [];
+    checks = [];
+    lastAssistantText = "";
+    statusNote = null;
+    inflightTools.clear();
+  }
 
   function syncStatus(ctx) {
     if (ctx) lastCtx = ctx;
@@ -135,69 +172,54 @@ export default function karenExtension(pi, deps = {}) {
     }
 
     if (!currentMode || currentMode === "off") {
-      if (nudgeBadge && !noNudge) {
-        c.ui.setStatus("karen", theme.fg("dim", "○ ") + theme.fg("muted", nudgeBadge));
-      } else {
-        c.ui.setStatus("karen", undefined);
-      }
+      c.ui.setStatus("karen", undefined);
       return;
     }
 
     const indicator = isActive ? theme.fg("accent", "●") : theme.fg("dim", "○");
+    const suffix = statusNote ? ` (${statusNote})` : "";
     c.ui.setStatus(
       "karen",
-      indicator + " " + theme.fg("muted", "karen: ") + theme.fg("text", currentMode.toUpperCase()),
+      indicator +
+        " " +
+        theme.fg("muted", "karen: ") +
+        theme.fg("text", currentMode.toUpperCase() + suffix),
     );
-  }
-
-  async function refreshNudgeAsync(ctx) {
-    const mySeq = ++scanSeq;
-    if (noNudge || currentMode !== "off") {
-      nudgeBadge = null;
-      syncStatus(ctx);
-      return;
-    }
-    try {
-      const report = await scanBlastRadiusAsync(ctx?.cwd || process.cwd());
-      if (mySeq !== scanSeq || currentMode !== "off" || noNudge) return;
-      nudgeBadge = report?.badge || null;
-    } catch {
-      if (mySeq !== scanSeq) return;
-      nudgeBadge = null;
-    }
-    syncStatus(ctx);
   }
 
   function setMode(mode, ctx) {
     const normalized = normalizeMode(mode);
     if (!normalized) return;
 
-    scanSeq += 1;
     currentMode = normalized;
-    if (normalized !== "off") nudgeBadge = null;
+    statusNote = null;
     pi.appendEntry("karen-mode", { mode: normalized });
     syncStatus(ctx);
-    ctx?.ui?.notify?.(`Karen mode set to ${normalized}.`, "info");
+    ctx?.ui?.notify?.(`Karen receipt gate set to ${normalized}.`, "info");
   }
 
-  function sendReview(args, ctx) {
-    scanSeq += 1;
-    nudgeBadge = null;
-    syncStatus(ctx);
-    const target = String(args || "").trim();
-    const request = target
-      ? `Review for compatibility regressions without editing files: ${target}`
-      : "Review the current diff for compatibility regressions without editing files.";
-
-    // Queued follow-up messages are not template-expanded by Pi, so inline SKILL.md directly when busy.
-    if (ctx?.isIdle?.() === false) {
-      const rules = stripFrontmatter(fs.readFileSync(SKILL_PATH, "utf8"));
-      pi.sendUserMessage(`${rules}\n\n---\n${request}`, { deliverAs: "followUp" });
-      ctx?.ui?.notify?.("Karen review queued as follow-up.", "info");
+  async function runOneShotCheck(baseRef, ctx) {
+    const diffText = await readDiffAsync(ctx?.cwd || process.cwd(), baseRef || null);
+    if (diffText === null) {
+      ctx?.ui?.notify?.("Karen check failed: invalid ref or not inside a git repository.", "warning");
       return;
     }
-
-    pi.sendUserMessage(`/skill:karen ${request}`, { expandPromptTemplates: true });
+    if (!diffText.trim()) {
+      ctx?.ui?.notify?.("Karen check: no diff to inspect.", "info");
+      return;
+    }
+    const { weakenedTests, unfinishedStubs } = inspectDiffForCheats(diffText);
+    const items = currentMode === "hoa" ? [...weakenedTests, ...unfinishedStubs] : weakenedTests;
+    if (!items.length) {
+      const stubNote =
+        unfinishedStubs.length && currentMode !== "hoa"
+          ? ` (${unfinishedStubs.length} TODO/stub line(s) flagged in hoa mode)`
+          : "";
+      ctx?.ui?.notify?.(`Karen check: clean diff, zero weakened tests.${stubNote}`, "info");
+      return;
+    }
+    const summary = items.slice(0, 4).map((v) => v.summary).join("; ");
+    ctx?.ui?.notify?.(`Karen check found ${items.length} issue(s): ${summary}`, "warning");
   }
 
   pi.registerCommand("karen", {
@@ -207,34 +229,12 @@ export default function karenExtension(pi, deps = {}) {
       const parsed = parseKarenCommand(args, configuredDefaultMode, currentMode);
 
       if (parsed.type === "status") {
-        ctx?.ui?.notify?.(`Karen: current ${currentMode} (default ${configuredDefaultMode})`, "info");
+        ctx?.ui?.notify?.(`Karen receipt gate: current ${currentMode} (default ${configuredDefaultMode})`, "info");
         return;
       }
 
-      if (parsed.type === "scan") {
-        const report = await scanBlastRadiusAsync(ctx?.cwd || process.cwd(), {
-          baseRef: parsed.baseRef,
-          minCallers: 1,
-        });
-        if (report.diffError) {
-          ctx?.ui?.notify?.("Karen scan failed: invalid ref or not inside a git repository.", "warning");
-          return;
-        }
-        if (!report.hasDiff) {
-          ctx?.ui?.notify?.("Karen scan: no diff to inspect.", "info");
-          return;
-        }
-        if (!report.signals.length) {
-          ctx?.ui?.notify?.(`Karen scan (${report.elapsedMs}ms): no bystander risk signals across ${report.changedFiles.length} file(s).`, "info");
-          return;
-        }
-        const summary = report.signals.slice(0, 4).map((s) => s.summary).join("; ");
-        ctx?.ui?.notify?.(`Karen scan (${report.elapsedMs}ms): ${summary}. Run /karen-review for full check.`, "warning");
-        return;
-      }
-
-      if (parsed.type === "review") {
-        sendReview(parsed.args, ctx);
+      if (parsed.type === "check") {
+        await runOneShotCheck(parsed.baseRef, ctx);
         return;
       }
 
@@ -259,13 +259,13 @@ export default function karenExtension(pi, deps = {}) {
         return;
       }
 
-      ctx?.ui?.notify?.("Usage: /karen [mild|full|hoa|off|review|scan|status|default <mode>]", "warning");
+      ctx?.ui?.notify?.("Usage: /karen [mild|full|hoa|off|check|status|default <mode>]", "warning");
     },
   });
 
-  pi.registerCommand("karen-review", {
-    description: "One-shot compatibility review of the current diff (no edits)",
-    handler: (args, ctx) => sendReview(args, ctx),
+  pi.registerCommand("karen-check", {
+    description: "Zero-LLM check of current diff for weakened/skipped tests and stubs",
+    handler: async (args, ctx) => runOneShotCheck(String(args || "").trim() || null, ctx),
   });
 
   pi.on("input", async (event, ctx) => {
@@ -277,7 +277,7 @@ export default function karenExtension(pi, deps = {}) {
   });
 
   function restoreSessionMode(ctx) {
-    scanSeq += 1;
+    resetLedger();
     const entries = ctx?.sessionManager?.getBranch?.() || ctx?.sessionManager?.getEntries?.() || [];
     currentMode = resolveSessionMode(entries, configuredDefaultMode);
     syncStatus(ctx);
@@ -286,40 +286,22 @@ export default function karenExtension(pi, deps = {}) {
   pi.on("session_start", async (_event, ctx) => {
     configuredDefaultMode = getDefaultMode();
     hideStatus = getHideStatus();
-    noNudge = getNoNudge();
-    nudgeBadge = null;
     restoreSessionMode(ctx);
     if (currentMode !== "off" && !getQuietStartup()) {
-      ctx?.ui?.notify?.(`Karen loaded: ${currentMode}`, "info");
+      ctx?.ui?.notify?.(`Karen receipt gate loaded: ${currentMode}`, "info");
     }
   });
 
   pi.on("session_tree", async (_event, ctx) => {
-    nudgeBadge = null;
     restoreSessionMode(ctx);
   });
 
-  pi.on("agent_start", async (_event, ctx) => {
-    isActive = true;
-    syncStatus(ctx);
-  });
-
-  pi.on("agent_end", async (_event, ctx) => {
-    isActive = false;
-    syncStatus(ctx);
-  });
-
-  // agent_settled fires once retries, compaction recovery, and follow-ups finish.
-  pi.on("agent_settled", async (_event, ctx) => {
-    isActive = false;
-    if (currentMode === "off") {
-      void refreshNudgeAsync(ctx);
-    } else {
-      syncStatus(ctx);
-    }
-  });
-
   pi.on("before_agent_start", async (event) => {
+    // Only reset ledger on a fresh user run, never when continuing from Karen's own bounce.
+    if (!inBounceContinuation) {
+      resetLedger();
+    }
+
     if (!currentMode || currentMode === "off") {
       if (event?.systemPromptOptions?.sections) {
         delete event.systemPromptOptions.sections.karen;
@@ -341,14 +323,114 @@ export default function karenExtension(pi, deps = {}) {
     const base = event?.systemPrompt ? `${event.systemPrompt}\n\n` : "";
     return { systemPrompt: `${base}${instructions}` };
   });
+
+  pi.on("agent_start", async (_event, ctx) => {
+    isActive = true;
+    syncStatus(ctx);
+  });
+
+  pi.on("tool_execution_start", async (event) => {
+    if (!event?.toolCallId) return;
+    inflightTools.set(event.toolCallId, {
+      toolName: String(event.toolName || "").toLowerCase(),
+      args: event.args || {},
+    });
+  });
+
+  pi.on("tool_execution_end", async (event) => {
+    const info = inflightTools.get(event?.toolCallId) || {
+      toolName: String(event?.toolName || "").toLowerCase(),
+      args: event?.args || {},
+    };
+    inflightTools.delete(event?.toolCallId);
+
+    if (info.toolName === "edit" || info.toolName === "write") {
+      if (!event?.isError && typeof info.args?.path === "string" && info.args.path.trim()) {
+        edits.push({ seq: ++seq, path: info.args.path.trim() });
+      }
+      return;
+    }
+
+    if (info.toolName === "bash" && typeof info.args?.command === "string") {
+      const command = info.args.command.trim();
+      if (isVerificationCommand(command)) {
+        checks.push({
+          seq: ++seq,
+          command,
+          passed: !event?.isError,
+          isVerification: true,
+        });
+      }
+    }
+  });
+
+  pi.on("message_end", async (event) => {
+    if (event?.message?.role === "assistant") {
+      const text = extractMessageText(event.message);
+      if (text.trim()) lastAssistantText = text;
+    }
+  });
+
+  pi.on("agent_end", async (_event, ctx) => {
+    isActive = false;
+    syncStatus(ctx);
+  });
+
+  // Actionable completion boundary: audit deterministic receipts and bounce back if missing/cheated.
+  pi.on("agent_before_settle", async (event, ctx) => {
+    if (!currentMode || currentMode === "off") return;
+    if (event?.aborted) return;
+    if (!edits.length && !checks.length) return;
+
+    const diffText = (await readDiffAsync(ctx?.cwd || process.cwd())) || "";
+    const audit = auditReceipt({
+      edits,
+      checks,
+      finalReply: lastAssistantText,
+      diffText,
+      level: currentMode,
+    });
+
+    if (audit.ok) {
+      statusNote = "receipt ok";
+      syncStatus(ctx);
+      return;
+    }
+
+    const limit = MAX_BOUNCES[currentMode] ?? 0;
+
+    if (bounces < limit) {
+      bounces += 1;
+      inBounceContinuation = true;
+      statusNote = `bounced ${bounces}/${limit}`;
+      syncStatus(ctx);
+
+      return {
+        entries: [
+          ...(event?.entries || []),
+          {
+            type: "custom_message",
+            customType: "karen-receipt-gate",
+            content: formatBouncePrompt(audit.violations, currentMode),
+            display: true,
+          },
+        ],
+        continue: true,
+      };
+    }
+
+    // Either mild mode (limit 0) or bounce cap reached: settle cleanly and warn the user.
+    statusNote = `${audit.violations.length} receipt issue${audit.violations.length === 1 ? "" : "s"}`;
+    syncStatus(ctx);
+    const summary = audit.violations.slice(0, 3).map((v) => `[${v.code}] ${v.summary}`).join("; ");
+    ctx?.ui?.notify?.(`Karen receipt warning: ${summary}`, "warning");
+  });
+
+  pi.on("agent_settled", async (_event, ctx) => {
+    isActive = false;
+    inBounceContinuation = false;
+    syncStatus(ctx);
+  });
 }
 
-export {
-  ACTIVE_LEVELS,
-  DEFAULT_MODE,
-  RUNTIME_MODES,
-  analyzeBlastRadius,
-  analyzeBlastRadiusAsync,
-  getDefaultMode,
-  writeDefaultMode,
-};
+export { ACTIVE_LEVELS, DEFAULT_MODE, RUNTIME_MODES, getDefaultMode, writeDefaultMode };

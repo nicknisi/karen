@@ -1,17 +1,18 @@
 # Karen
 
-This repository is a minimal compatibility-guard skill package for AI coding agents (Pi, Claude Code, Codex, and any Agent Skills host).
+Zero-dependency "Show Me the Receipt" completion gate for AI coding agents (Pi, Claude Code, CLI, and GitHub Actions).
 
 ## Architecture
 
-- `skills/karen/SKILL.md` is the single source of truth for Karen's runtime rules. Never maintain a second copy of the ruleset elsewhere; `pi-extension/index.js` reads this file directly.
-- `pi-extension/` is a zero-dependency Node ESM extension for Pi that toggles Karen on or off per session (default `off`) and exposes `/karen` and `/karen-review`.
-- `evals/` defines the benchmark task families and negative controls used to validate that Karen catches real collateral regressions without false-positive nagging or scope expansion.
-- `site/` holds the standalone static landing page.
+- `core/git.js` and `core/receipt.js`: deterministic receipt engine shared across every host.
+- `pi-extension/index.js`: Pi 1.7 `agent_before_settle` active completion gate (`mild`, `full`, `hoa`, default `off`).
+- `hooks/claude-stop.js`: Claude Code `Stop` hook enforcing the exact same receipts on JSONL transcripts.
+- `bin/karen-check.js` and `action.yml`: zero-LLM, zero-API-key diff receipt checker for CLI and PRs.
+- `skills/karen/SKILL.md`: single source of truth for Karen's receipt contract.
+- `evals/`: live end-to-end Pi agent bounce benchmark (`pi -p -e pi-extension/index.js`) with 100% objective execution grading.
+- `site/`: standalone Astro docs and benchmark site deployed to `https://karen.nisi.sh`.
 
 ## Verification
-
-Run the unit tests with:
 
 ```bash
 npm test

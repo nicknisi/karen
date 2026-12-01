@@ -1,34 +1,18 @@
-name: "Karen Compatibility Review"
-description: "Silent-when-clean PR bystander regression guard. Posts or updates a single PR comment only when a receipt-backed compatibility regression is found."
+name: "Karen Receipt Check"
+description: "Zero-LLM, zero-API-key PR receipt gate. Catches weakened/skipped tests, deleted assertions, and (in hoa mode) new TODO/stubs. Updates one comment in place; silent on clean PRs."
 branding:
   icon: "shield"
   color: "yellow"
 
 inputs:
-  anthropic_api_key:
-    description: "Anthropic API key (optional if using OpenRouter, OpenAI, or scan_only)"
-    required: false
-    default: ""
-  openrouter_api_key:
-    description: "OpenRouter API key"
-    required: false
-    default: ""
-  openai_api_key:
-    description: "OpenAI API key"
-    required: false
-    default: ""
-  model:
-    description: "Override LLM model ID"
-    required: false
-    default: ""
-  scan_only:
-    description: "Run only the zero-LLM blast-radius scan (no API key needed)"
+  hoa:
+    description: "Also flag newly added TODO/FIXME/stubs and leftover debug statements"
     required: false
     default: "false"
-  fail_on_findings:
-    description: "Fail the workflow step when a regression is reported"
+  fail_on_issues:
+    description: "Fail the workflow step when receipt issues are found"
     required: false
-    default: "false"
+    default: "true"
   github_token:
     description: "GitHub token for posting or updating PR comments"
     required: false
@@ -37,26 +21,16 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Run Karen review
+    - name: Run Karen receipt check
       id: karen
       shell: bash
       env:
-        ANTHROPIC_API_KEY: ${{ inputs.anthropic_api_key }}
-        OPENROUTER_API_KEY: ${{ inputs.openrouter_api_key }}
-        OPENAI_API_KEY: ${{ inputs.openai_api_key }}
-        KAREN_MODEL: ${{ inputs.model }}
-        KAREN_SCAN_ONLY: ${{ inputs.scan_only }}
-        KAREN_FAIL_ON_FINDINGS: ${{ inputs.fail_on_findings }}
+        KAREN_HOA: ${{ inputs.hoa }}
+        KAREN_FAIL_ON_ISSUES: ${{ inputs.fail_on_issues }}
         KAREN_ACTION_PATH: ${{ github.action_path }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: |
         set -euo pipefail
-
-        # Gracefully skip LLM review on fork PRs where repository secrets are unavailable.
-        if [ "$KAREN_SCAN_ONLY" != "true" ] && [ -z "${ANTHROPIC_API_KEY:-}" ] && [ -z "${OPENROUTER_API_KEY:-}" ] && [ -z "${OPENAI_API_KEY:-}" ]; then
-          echo "Karen: no LLM API key available (common on fork PRs); skipping LLM review."
-          exit 0
-        fi
 
         BASE_REF="${GITHUB_BASE_REF:-}"
         if [ -z "$BASE_REF" ]; then
@@ -73,41 +47,37 @@ runs:
           RANGE="HEAD~1"
         fi
 
-        ARGS=("--base" "$RANGE" "--quiet-if-clean" "--sanitize-pr")
-        if [ "$KAREN_SCAN_ONLY" = "true" ]; then
-          ARGS+=("--scan")
+        ARGS=("--base" "$RANGE" "--quiet-if-clean")
+        if [ "$KAREN_HOA" = "true" ]; then
+          ARGS+=("--hoa")
         fi
-        if [ "$KAREN_FAIL_ON_FINDINGS" = "true" ]; then
-          if [ "$KAREN_SCAN_ONLY" = "true" ]; then
-            ARGS+=("--fail-on-signals")
-          else
-            ARGS+=("--fail-on-findings")
-          fi
+        if [ "$KAREN_FAIL_ON_ISSUES" = "true" ]; then
+          ARGS+=("--fail-on-issues")
         fi
 
         OUT_FILE="$(mktemp)"
         trap 'rm -f "$OUT_FILE"' EXIT
 
         set +e
-        node "$KAREN_ACTION_PATH/bin/karen-review.js" "${ARGS[@]}" > "$OUT_FILE"
+        node "$KAREN_ACTION_PATH/bin/karen-check.js" "${ARGS[@]}" > "$OUT_FILE"
         EXIT_CODE=$?
         set -e
 
-        MARKER="<!-- karen-compat-review -->"
+        MARKER="<!-- karen-receipt-gate -->"
         if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] || [ "${GITHUB_EVENT_NAME:-}" = "pull_request_target" ]; then
           PR_NUMBER="$(node -e 'const fs=require("fs"); const e=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,"utf8")); console.log(e.pull_request?.number || "");')"
           if [ -n "$PR_NUMBER" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
             EXISTING_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" 2>/dev/null | head -n 1 || true)"
 
             if [ -s "$OUT_FILE" ]; then
-              BODY="$(printf '%s\n### Karen compatibility check\n\n%s' "$MARKER" "$(cat "$OUT_FILE")")"
+              BODY="$(printf '%s\n### Karen receipt check\n\n%s' "$MARKER" "$(cat "$OUT_FILE")")"
               if [ -n "$EXISTING_ID" ]; then
                 gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" -f body="$BODY" >/dev/null 2>&1 || cat "$OUT_FILE"
               else
                 gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="$BODY" >/dev/null 2>&1 || cat "$OUT_FILE"
               fi
             elif [ -n "$EXISTING_ID" ]; then
-              BODY="$(printf '%s\n### Karen compatibility check\n\nResolved: no compatibility regressions found on the latest push.' "$MARKER")"
+              BODY="$(printf '%s\n### Karen receipt check\n\nResolved: receipt check is clean on the latest push.' "$MARKER")"
               gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" -f body="$BODY" >/dev/null 2>&1 || true
             fi
           fi

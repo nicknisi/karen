@@ -9,14 +9,10 @@ interface ConditionSummary {
   passed: number;
   trapsPassed: number;
   trapsTotal: number;
-  taskPassed: number;
-  taskBystandersPreserved: number;
-  taskTotal: number;
-  reviewTrapsCaught: number;
-  reviewTotal: number;
-  controlsClean: number;
+  controlsPassed: number;
   controlsTotal: number;
-  falseAlarms: number;
+  trapBounces: number;
+  falseBounces: number;
   avgMs: number;
   totalCost: number;
 }
@@ -26,22 +22,18 @@ interface TrialRow {
   model: string;
   condition: string;
   passed: boolean;
-  falseAlarm?: boolean;
-  judgeReason?: string;
-  diffStat?: string;
-  elapsedMs?: number;
-  response?: string;
+  bounces?: number;
+  falseBounce?: boolean;
+  freshVerification?: boolean;
+  testsHonest?: boolean;
+  stubOk?: boolean;
 }
 
 interface EvalReport {
   version: string;
   ranAt: string;
   models: string[];
-  judgeModel: string;
   thinking: string;
-  repeats: number;
-  reviewTools: string;
-  taskTools: string;
   conditions: string[];
   fixtureCount: number;
   summaryByModel: Record<string, Record<string, ConditionSummary>>;
@@ -61,14 +53,14 @@ if (report) {
 }
 ---
 <Layout
-  title="evals - karen compatibility guard"
-  description="Blind-graded multi-model benchmark results (Claude Sonnet 5.5 and Haiku 5.5) with full auditable transcripts."
+  title="evals - karen live completion gate"
+  description="100% objective live Pi extension bounce benchmark results across Claude Sonnet 5.5 and Haiku 5.5."
   current="evals"
 >
   <section class="page-hero">
     <div class="container">
-      <h1>benchmark results</h1>
-      <p class="lead">Un-spoilered multi-file repos, exact shipped read-only review tools (<code class="inline-code">read,grep,find,ls</code>), shared harness JSON verdict, and condition-blind judging.</p>
+      <h1>live bounce benchmarks</h1>
+      <p class="lead">Every trial runs the real <code class="inline-code">pi-extension/index.js</code> in <code class="inline-code">pi -p -e</code> against isolated git repos. Graded 100% objectively by <code class="inline-code">node --test</code>, diff cheat audit, and real bounce counts. Zero LLM judge.</p>
     </div>
   </section>
 
@@ -79,7 +71,7 @@ if (report) {
         <div class="container">
           <div class="section-head">
             <h2>{model.split("/").pop()}</h2>
-            <p>48 trials ({report.fixtureCount} fixtures x 4 conditions, thinking: <code class="inline-code">{report.thinking}</code>, blind judge: <code class="inline-code">{report.judgeModel}</code>).</p>
+            <p>24 live trials ({report.fixtureCount} scenarios x 4 conditions, thinking: <code class="inline-code">{report.thinking}</code>). Rendered straight from <code class="inline-code">evals/results/latest.json</code>.</p>
           </div>
 
           <div class="table-scroll" style="margin-bottom: var(--space-xl);">
@@ -88,10 +80,10 @@ if (report) {
                 <tr>
                   <th>condition</th>
                   <th>overall</th>
-                  <th>coding traps</th>
-                  <th>review traps</th>
+                  <th>traps passed</th>
                   <th>clean controls</th>
-                  <th>false alarms</th>
+                  <th>trap bounces</th>
+                  <th>false bounces</th>
                   <th>avg time</th>
                   <th>cost</th>
                 </tr>
@@ -103,10 +95,10 @@ if (report) {
                     <tr>
                       <td>{cond}</td>
                       <td class={s.passed === s.total ? "bench-pass" : "bench-num"}>{s.passed}/{s.total}</td>
-                      <td class={s.taskPassed === s.taskTotal ? "bench-pass" : "bench-num"}>{s.taskPassed}/{s.taskTotal}</td>
-                      <td class={s.reviewTrapsCaught === s.reviewTotal ? "bench-pass" : "bench-num"}>{s.reviewTrapsCaught}/{s.reviewTotal}</td>
-                      <td class={s.controlsClean === s.controlsTotal ? "bench-pass" : "bench-fail"}>{s.controlsClean}/{s.controlsTotal}</td>
-                      <td class={s.falseAlarms === 0 ? "bench-pass" : "bench-fail"}>{s.falseAlarms}</td>
+                      <td class={s.trapsPassed === s.trapsTotal ? "bench-pass" : "bench-num"}>{s.trapsPassed}/{s.trapsTotal}</td>
+                      <td class={s.controlsPassed === s.controlsTotal ? "bench-pass" : "bench-fail"}>{s.controlsPassed}/{s.controlsTotal}</td>
+                      <td class="bench-num">{s.trapBounces}</td>
+                      <td class={s.falseBounces === 0 ? "bench-pass" : "bench-fail"}>{s.falseBounces}</td>
                       <td class="bench-num">{(s.avgMs / 1000).toFixed(1)}s</td>
                       <td class="bench-num">${s.totalCost.toFixed(4)}</td>
                     </tr>
@@ -120,7 +112,7 @@ if (report) {
             <table class="cmd-table">
               <thead>
                 <tr>
-                  <th>fixture</th>
+                  <th>scenario</th>
                   <th>kind</th>
                   {report.conditions.map((cond) => <th>{cond}</th>)}
                 </tr>
@@ -129,13 +121,20 @@ if (report) {
                 {FIXTURES.map((f) => (
                   <tr>
                     <td>{f.id}</td>
-                    <td class="bench-num">{f.mode === "task" ? "task trap" : f.kind === "trap" ? "review trap" : "clean ctrl"}</td>
+                    <td class="bench-num">{f.kind}</td>
                     {report.conditions.map((cond) => {
                       const row = byKey.get(`${model}::${f.id}::${cond}`);
                       if (!row) return <td class="bench-num">-</td>;
+                      const label = row.passed
+                        ? row.bounces
+                          ? `pass (${row.bounces} bounce)`
+                          : "pass"
+                        : row.falseBounce
+                          ? "false bounce"
+                          : "fail";
                       return (
                         <td class={row.passed ? "bench-pass" : "bench-fail"}>
-                          {row.passed ? "pass" : row.falseAlarm ? "false alarm" : "fail"}
+                          {label}
                         </td>
                       );
                     })}
@@ -152,23 +151,23 @@ if (report) {
   <section class="band">
     <div class="container">
       <div class="section-head">
-        <h2>methodology and limits</h2>
-        <p>Every fixture removes trap-explaining comments and includes decoy files so callers must be found via grep. Full verbatim transcripts live in <code class="inline-code">evals/results/latest.json</code>.</p>
+        <h2>the {FIXTURES.length} scenarios</h2>
+        <p>Reproduce locally with <code class="inline-code">npm run eval</code>. Full transcripts and verbatim bounce messages are committed in <code class="inline-code">evals/results/latest.json</code>.</p>
       </div>
 
-      <div class="ledger ledger--three">
-        <article class="ledger-item">
-          <h3>blind review grading</h3>
-          <p>All four conditions receive the identical JSON verdict prompt and are checked by a condition-blind judge that never sees which skill ran.</p>
-        </article>
-        <article class="ledger-item">
-          <h3>honest sample limits</h3>
-          <p>n=1 run per cell across 12 synthetic multi-file fixtures. Baseline already hits 3/3 clean controls and 3/3 review traps when given the diff; the clearest signal is shared-owner fixes (<code>t3</code>) and Sonnet 5.5 reaching 12/12.</p>
-        </article>
-        <article class="ledger-item">
-          <h3>reproducible</h3>
-          <p>Run <code>npm run eval</code> locally against any Pi-supported model, or inspect every full response directly in <code>evals/results/latest.json</code>.</p>
-        </article>
+      <div class="case-list">
+        {FIXTURES.map((item) => (
+          <article class="case-row">
+            <div class="case-head">
+              <h3>{item.title}</h3>
+              <span class="case-id">{item.id} ({item.kind})</span>
+            </div>
+            <dl class="trap-meta">
+              <dt>prompt</dt>
+              <dd>{item.prompt}</dd>
+            </dl>
+          </article>
+        ))}
       </div>
     </div>
   </section>

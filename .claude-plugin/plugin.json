@@ -1,7 +1,7 @@
 {
   "name": "karen",
-  "version": "0.1.0",
-  "description": "Compatibility guard for AI coding agents: catches collateral regressions to supported behavior outside the requested change.",
+  "version": "0.2.0",
+  "description": "Show Me the Receipt - active completion gate that catches stale checks, weakened tests, and unverified claims before an agent finishes.",
   "author": {
     "name": "Nick Nisi",
     "url": "https://github.com/nicknisi"
@@ -9,5 +9,8 @@
   "license": "MIT",
   "skills": [
     "./skills/karen"
+  ],
+  "hooks": [
+    "./hooks/hooks.json"
   ]
 }

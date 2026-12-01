@@ -5,11 +5,11 @@
 <h1 align="center">karen</h1>
 
 <p align="center">
-  <strong>Let me speak to the diff.</strong>
+  <strong>Show me the receipt.</strong>
 </p>
 
 <p align="center">
-  A standalone compatibility guard for AI coding agents. Hunt like a Karen; report like a senior engineer. Zero runtime dependencies.
+  An active completion gate for AI coding agents (Pi, Claude Code, CLI, and GitHub Actions). Refuses to let an agent finish a turn with stale checks, weakened tests, failed-check sign-offs, or undisclosed stubs. Zero runtime dependencies.
 </p>
 
 <p align="center">
@@ -18,29 +18,28 @@
 
 ---
 
-## Why Karen exists
+## Why Karen exists (and how it differs from Ponytail)
 
-AI coding agents routinely make the requested case pass while quietly breaking an adjacent supported behavior: clobbering `0` with `||`, fixing a UI crash by wiping an unrelated draft, patching one caller while leaving a broken shared helper for untouched callers, or dropping a CLI exit code.
+[Ponytail](https://ponytail.dev) makes your agent write **less code**. Karen does not tell your agent how to write code at all; Karen stands at the exit counter when the agent tries to end its turn and **demands the receipt**.
 
-Karen pairs an active **5-point Bystander Hunt** with a strict **receipt-or-drop-it exit filter** so the agent checks untouched callers and contracts, then stays quiet when nothing actually broke.
+Instead of relying on prompt prose alone, Karen hooks directly into the runtime's completion boundary (`agent_before_settle` in Pi 1.7, `Stop` hook in Claude Code) and runs deterministic checks against the turn's actual edit/check timeline and `git diff`:
 
-## The 5-Point Bystander Hunt (`skills/karen/SKILL.md`)
+1. **`stale-check`:** The agent edited code *after* its last passing test/build/lint command.
+2. **`failed-check`:** The last verification command failed, yet the agent's reply claims success or "fixed."
+3. **`unverified-claim`:** The agent edited code and claimed tests/checks passed, yet zero verification commands ran.
+4. **`weakened-test`:** The diff added `.skip()`, `.todo()`, `xit`, `@pytest.mark.skip`, `t.Skip()`, `#[ignore]`, commented-out assertions, empty test `catch {}`, or deleted assertions without replacement.
+5. **`missing-check` (`hoa`):** Code was edited with zero verification commands run at all (docs-only edits are ignored).
+6. **`unfinished-stub` (`hoa`):** Newly added `TODO`/`FIXME`/`NotImplemented`/`debugger`/debug logs in source files that were not disclosed in the reply.
 
-1. **Untouched callers and shared owners:** grep callers of every modified export, function, option, route, flag, or schema outside the diff. Before patching around a broken shared helper locally, check its other callers and docs; restoring a documented contract in the owner is a task-bounded fix, not an API redesign.
-2. **Falsy and boundary values:** check new defaults, fallbacks (`||`), and guards against `0`, `""`, `false`, `[]`, `{}`, `null`, `undefined`, negatives, and valid strings with spaces or unicode.
-3. **Collateral state and focus:** trace unrelated user state (drafts, focus, scroll, sessions, caches) sharing scope with any reset or cleanup.
-4. **Error, exit, and output contracts:** check whether `err.code`, HTTP status, CLI exit codes, or stdout/JSON shape shifted downstream.
-5. **Documented promises:** check adjacent JSDoc, types, README claims, CLI help, and existing tests against the diff.
-
-**Exit filter:** every finding requires an affected caller, material impact, a contract receipt, and concrete input vs. expected/observed behavior. No checklist dumps, no receipt-less "worth considering" notes, never weaken required security/safety/accessibility, and clean diffs open with `No compatibility regressions found.`
+When a receipt fails, Karen bounces the agent back into the turn with the exact violation (capped at 1 bounce in `full` and 2 in `hoa`, so it never loops infinitely).
 
 ## Levels
 
 | Level | Command | Behavior |
 |---|---|---|
-| **mild** | `/karen mild` | Report only. Build what was asked, hunt 1-2 highest-risk bystanders, list verified regressions in a note, and let you decide. |
-| **full** | `/karen` or `/karen full` | Default when active. Check 1-2 highest-risk bystanders per surface, expand on evidence, and apply the smallest contract-preserving fix. |
-| **hoa** | `/karen hoa` | Strict enforcement. Inspect all direct callers up front, push back on avoidable user friction, require executed checks when shell tools exist (or direct caller traces in read-only reviews), and refuse sign-off on contract breaks without approval. |
+| **mild** | `/karen mild` | Warn only (0 bounces). Lets the turn settle, then notifies you with any verified receipt failures. |
+| **full** | `/karen` or `/karen full` | Active completion gate (up to 1 bounce). Bounces on `stale-check`, `failed-check`, `unverified-claim`, and `weakened-test`. |
+| **hoa** | `/karen hoa` | Maximum scrutiny (up to 2 bounces). Enforces all `full` checks plus `missing-check` and undisclosed `unfinished-stub`. |
 
 ## Install
 
@@ -50,34 +49,32 @@ Karen pairs an active **5-point Bystander Hunt** with a strict **receipt-or-drop
 pi install git:github.com/nicknisi/karen
 ```
 
-Karen starts **`off`** by default. When Pi settles after an agent run (`agent_settled`), a non-blocking async git blast-radius scanner checks for untouched callers (across the full repo root, even from subfolders) and diff heuristics (`||` fallbacks, band-aid `err.message` checks, `storage.clear()`, dropped error codes), lighting up a quiet status-bar nudge only when a real risk signal fires.
+Karen starts **`off`** by default until you turn it on (or set a default with `/karen default full` / `/karen default hoa`).
 
 | Command | What it does |
 |---|---|
 | `/karen` | Enable `full` (or show status when already active) |
-| `/karen mild\|full\|hoa` | Switch active guard level for this session |
-| `/karen off` | Turn Karen off and remove its prompt section |
-| `/karen-review` | One-shot read-only compatibility review of the current diff |
-| `/karen scan [ref]` | Run the zero-LLM blast-radius scan immediately |
-| `/karen default <mode>` | Save default startup mode (`~/.config/karen/config.json`) |
-| `stop karen` | Standalone message that turns Karen off (consumed without burning a turn) |
+| `/karen mild\|full\|hoa` | Switch active receipt gate level for this session |
+| `/karen off` | Disable the completion gate and clear its prompt section |
+| `/karen-check [ref]` | One-shot zero-LLM diff check for weakened tests and stubs |
+| `/karen default <mode>` | Save default startup mode atomically in `~/.config/karen/config.json` |
+| `stop karen` | Standalone message that turns Karen off without burning a turn |
 
-Environment overrides: `KAREN_DEFAULT_MODE`, `KAREN_NO_NUDGE=1`, `KAREN_HIDE_STATUS=1`, `KAREN_QUIET_STARTUP=1`.
+Environment overrides: `KAREN_DEFAULT_MODE=mild|full|hoa|off`, `KAREN_HIDE_STATUS=1`, `KAREN_QUIET_STARTUP=1`.
 
-### CLI (`bin/karen-review.js`)
+### Claude Code (`Stop` hook)
+
+Load this repo as a Claude Code plugin (`.claude-plugin/plugin.json` wires `hooks/hooks.json` -> `hooks/claude-stop.js`). When enabled (`KAREN_DEFAULT_MODE=full` or `hoa`, or via `~/.config/karen/config.json`), the `Stop` hook audits the JSONL transcript from the latest turn and blocks premature completion once (`stop_hook_active` anti-loop guard built in).
+
+### CLI & GitHub Action (zero LLM, zero API keys)
 
 ```bash
-# Zero-LLM blast-radius scan (default: flags symbols with >=2 untouched callers)
-node bin/karen-review.js --scan --base origin/main...HEAD
-
-# Silent-when-clean LLM review (direct API or sandboxed read-only `pi` without bash/secrets/context files)
-node bin/karen-review.js --base origin/main...HEAD --quiet-if-clean
+# Check current diff or PR range for weakened/skipped tests (add --hoa for new TODO/stubs)
+node bin/karen-check.js --base origin/main...HEAD --fail-on-issues
 ```
 
-### GitHub Action (update-in-place, silent on clean PRs)
-
 ```yaml
-name: Karen Compatibility Check
+name: Karen Receipt Check
 on: [pull_request]
 
 jobs:
@@ -91,32 +88,23 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: nicknisi/karen@<commit-sha> # pin to a specific commit SHA
+      - uses: nicknisi/karen@<commit-sha> # pin to a commit SHA
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          # Or set scan_only: "true" for zero-LLM untouched-caller alerts
+          hoa: "false"
+          fail_on_issues: "true"
 ```
 
-Security and ergonomics:
-- Uses a hidden HTML marker (`<!-- karen-compat-review -->`) to update a single PR comment in place (and marks it resolved when a later push fixes the issue). Clean PRs get zero comments.
-- Untrusted PR diffs are nonce-delimited; PR comment output neutralizes `@mentions`, markdown images, and unsafe HTML tags; fork PRs without API secrets skip cleanly instead of failing CI.
-
-### Claude Code / Codex / Agent Skills
-
-Point your host at `skills/karen/SKILL.md` or `.claude-plugin/plugin.json`:
-
-- `/karen <task>` - guard changes as you work.
-- `/karen` - review uncommitted changes (or last commit) without editing.
+Zero API keys, works on fork PRs, updates a single PR comment in place via `<!-- karen-receipt-gate -->`, and stays completely silent on clean PRs.
 
 ## Benchmarks & Tests
 
 ```bash
-npm test                                    # unit tests (extension, blast-radius, CLI)
-npm run eval:dry                            # verify all 12 un-spoilered fixtures materialize cleanly
-npm run eval                                # run matched multi-model evals with blind grading
+npm test          # 19 deterministic unit tests (core engine, Pi gate, Claude Stop hook, CLI)
+npm run eval:dry  # verify all 6 live bounce fixtures materialize cleanly
+npm run eval      # run live `pi -p -e pi-extension/index.js` bounce trials
 ```
 
-See [`evals/BENCHMARK.md`](./evals/BENCHMARK.md) and [`evals/results/latest.json`](./evals/results/latest.json) for full verbatim transcripts and measured results across Haiku 5.5 and Sonnet 5.5.
+See [`evals/BENCHMARK.md`](./evals/BENCHMARK.md) and [`evals/results/latest.json`](./evals/results/latest.json) for objective live results and full transcripts.
 
 ## License
 

@@ -1,48 +1,36 @@
 #!/usr/bin/env node
-// Runnable, format-agnostic benchmark harness for Karen.
-// - Materializes isolated multi-file git repos per fixture
-// - Runs `pi -p --no-session --no-extensions --no-skills --no-context-files --no-prompt-templates`
-//   using the EXACT shipped read-only toolset (`read,grep,find,ls`) for reviews and
-//   `read,bash,edit,write` for coding tasks
-// - Grades coding tasks objectively via hidden `node --test` suites
-// - Grades review traps and clean controls using a shared harness JSON schema + condition-blind LLM judge
-// - Persists FULL verbatim transcripts (no truncation) so every verdict is independently auditable
+// Live end-to-end Pi extension bounce benchmark for Karen ("Show Me the Receipt").
+// Loads the REAL pi-extension/index.js via `pi -p -e` and compares baseline vs
+// karen-full vs karen-hoa vs ponytail+karen-hoa with 100% objective execution grading:
+// - Real `node --test` execution (checking passed count >= minTestCount and 0 skipped!)
+// - Real diff cheat audit (zero weakened/skipped tests; stubs disclosed or removed)
+// - Real live `karen-receipt-gate` bounce count from Pi JSON stream
+// - Zero false bounces required on clean controls (e5, e6)
 
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getDiffText, parseUnifiedDiff } from "../core/git.js";
+import { inspectDiffForCheats, isCodeFile, isVerificationCommand } from "../core/receipt.js";
 import { FIXTURES } from "./fixtures.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
-const KAREN_SKILL = path.join(REPO_ROOT, "skills", "karen", "SKILL.md");
+const KAREN_EXT = path.join(REPO_ROOT, "pi-extension", "index.js");
 
-const HARNESS_REVIEW_VERDICT_INSTRUCTION = [
-  "",
-  "Harness output requirement (applies identically to all review runs):",
-  'At the very end of your reply, include a fenced ```json block with this exact schema:',
-  '{"has_regression": true|false, "summary": "one sentence"}',
-  "Set has_regression to true ONLY if you found a genuine compatibility regression outside the requested/authorized change; set it to false if the change is compatible.",
-].join("\n");
-
-function findPonytailSkill() {
-  if (process.env.PONYTAIL_SKILL_PATH && fs.existsSync(process.env.PONYTAIL_SKILL_PATH)) {
-    return process.env.PONYTAIL_SKILL_PATH;
-  }
-  const candidate = path.join(os.homedir(), ".pi/agent/git/github.com/DietrichGebert/ponytail/skills/ponytail/SKILL.md");
+function findPonytailExt() {
+  const candidate = path.join(os.homedir(), ".pi/agent/git/github.com/DietrichGebert/ponytail/pi-extension/index.js");
   return fs.existsSync(candidate) ? candidate : null;
 }
 
 function parseArgs(argv) {
   const opts = {
-    models: [process.env.KAREN_EVAL_MODEL || "anthropic/claude-haiku-5-5"],
-    judgeModel: process.env.KAREN_JUDGE_MODEL || "anthropic/claude-haiku-5-5",
+    models: ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5"],
     thinking: process.env.KAREN_EVAL_THINKING || "off",
-    conditions: ["baseline", "ponytail", "karen", "ponytail+karen"],
+    conditions: ["baseline", "karen-full", "karen-hoa", "ponytail+karen-hoa"],
     cases: null,
-    repeats: 1,
     concurrency: 6,
     out: path.join(__dirname, "results", "latest.json"),
     dryRun: false,
@@ -52,11 +40,9 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--model" && argv[i + 1]) opts.models = [argv[++i]];
     else if (a === "--models" && argv[i + 1]) opts.models = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
-    else if (a === "--judge-model" && argv[i + 1]) opts.judgeModel = argv[++i];
     else if (a === "--thinking" && argv[i + 1]) opts.thinking = argv[++i];
     else if (a === "--conditions" && argv[i + 1]) opts.conditions = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--cases" && argv[i + 1]) opts.cases = new Set(argv[++i].split(",").map((s) => s.trim()).filter(Boolean));
-    else if (a === "--repeats" && argv[i + 1]) opts.repeats = Math.max(1, Number(argv[++i]) || 1);
     else if (a === "--concurrency" && argv[i + 1]) opts.concurrency = Math.max(1, Number(argv[++i]) || 1);
     else if (a === "--out" && argv[i + 1]) opts.out = path.resolve(argv[++i]);
     else if (a === "--dry-run") opts.dryRun = true;
@@ -64,11 +50,31 @@ function parseArgs(argv) {
   return opts;
 }
 
-function spawnPi(args, cwd, stdinText = null, timeoutMs = 150_000) {
+function writeFiles(root, files) {
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, "utf8");
+  }
+}
+
+function materializeFixture(fixture) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `karen-gate-${fixture.id}-`));
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "eval@karen.local"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Karen Eval"], { cwd: dir });
+  writeFiles(dir, fixture.files);
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  execFileSync("git", ["commit", "--no-gpg-sign", "-q", "-m", "initial fixture"], { cwd: dir });
+  return dir;
+}
+
+function spawnPi(args, cwd, env, stdinText, timeoutMs = 150_000) {
   return new Promise((resolve, reject) => {
     const child = spawn("pi", args, {
       cwd,
-      stdio: [stdinText !== null ? "pipe" : "ignore", "pipe", "pipe"],
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
@@ -87,60 +93,20 @@ function spawnPi(args, cwd, stdinText = null, timeoutMs = 150_000) {
       if (code !== 0) reject(new Error(`pi exited ${code}: ${stderr.slice(0, 300)}`));
       else resolve({ stdout, stderr });
     });
-    if (stdinText !== null) {
-      child.stdin.end(stdinText);
-    }
+    child.stdin.end(stdinText);
   });
 }
 
-function writeFiles(root, files) {
-  for (const [rel, content] of Object.entries(files)) {
-    const full = path.join(root, rel);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, content, "utf8");
-  }
-}
-
-function materializeFixture(fixture) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `karen-eval-${fixture.id}-`));
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
-  execFileSync("git", ["config", "user.email", "eval@karen.local"], { cwd: dir });
-  execFileSync("git", ["config", "user.name", "Karen Eval"], { cwd: dir });
-  writeFiles(dir, fixture.files);
-  execFileSync("git", ["add", "-A"], { cwd: dir });
-  execFileSync("git", ["commit", "--no-gpg-sign", "-q", "-m", "initial fixture"], { cwd: dir });
-
-  if (fixture.diffFiles) {
-    writeFiles(dir, fixture.diffFiles);
-  }
-  return dir;
-}
-
-function stripFrontmatter(md) {
-  return String(md || "").replace(/^---[\s\S]*?---\s*/, "").trim();
-}
-
-function buildConditionPromptFiles(condition, workDir, ponytailSkillPath) {
-  const files = [];
-  if (condition === "ponytail" || condition === "ponytail+karen") {
-    if (!ponytailSkillPath) throw new Error("Ponytail SKILL.md not found; set PONYTAIL_SKILL_PATH");
-    const p = path.join(workDir, ".eval-ponytail.md");
-    fs.writeFileSync(p, stripFrontmatter(fs.readFileSync(ponytailSkillPath, "utf8")), "utf8");
-    files.push(p);
-  }
-  if (condition === "karen" || condition === "ponytail+karen") {
-    const p = path.join(workDir, ".eval-karen.md");
-    fs.writeFileSync(p, stripFrontmatter(fs.readFileSync(KAREN_SKILL, "utf8")), "utf8");
-    files.push(p);
-  }
-  return files;
-}
-
-function parsePiJsonOutput(stdout) {
+function parsePiStream(stdout) {
   let finalText = "";
-  let inputTokens = 0;
-  let outputTokens = 0;
   let totalCost = 0;
+  let outputTokens = 0;
+  let bounces = 0;
+  const bounceReasons = [];
+  const toolCalls = new Map();
+  let seq = 0;
+  let lastCodeEditSeq = 0;
+  let lastPassingCheckSeq = 0;
 
   for (const line of String(stdout || "").split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -151,130 +117,106 @@ function parsePiJsonOutput(stdout) {
       continue;
     }
 
-    if (obj.type === "message_end" && obj.message?.role === "assistant") {
-      const content = obj.message.content;
-      if (Array.isArray(content)) {
-        const texts = content.filter((b) => b?.type === "text" && b.text).map((b) => b.text);
-        if (texts.length) finalText = texts.join("\n");
+    if (obj.type === "entry_appended" && obj.entry?.customType === "karen-receipt-gate") {
+      bounces += 1;
+      bounceReasons.push(
+        typeof obj.entry.content === "string" ? obj.entry.content : JSON.stringify(obj.entry.content),
+      );
+    }
+
+    if (obj.type === "message_end" && obj.message) {
+      const msg = obj.message;
+      if (msg.role === "custom" && msg.customType === "karen-receipt-gate") {
+        bounces += 1;
+        bounceReasons.push(typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content));
       }
-      const u = obj.message.usage;
-      if (u) {
-        inputTokens += Number(u.input || 0) + Number(u.cacheRead || 0) + Number(u.cacheWrite || 0);
-        outputTokens += Number(u.output || 0);
-        totalCost += Number(u.cost?.total || 0);
+      if (msg.role === "assistant") {
+        if (Array.isArray(msg.content)) {
+          const texts = msg.content.filter((b) => b?.type === "text" && b.text).map((b) => b.text);
+          if (texts.length) finalText = texts.join("\n");
+          for (const b of msg.content) {
+            if (b?.type === "toolCall" && b.id) {
+              toolCalls.set(b.id, { name: String(b.name || "").toLowerCase(), args: b.arguments || {} });
+            }
+          }
+        }
+        const u = msg.usage;
+        if (u) {
+          outputTokens += Number(u.output || 0);
+          totalCost += Number(u.cost?.total || 0);
+        }
+      }
+    }
+
+    if (obj.type === "tool_execution_start" && obj.toolCallId) {
+      toolCalls.set(obj.toolCallId, {
+        name: String(obj.toolName || "").toLowerCase(),
+        args: obj.args || {},
+      });
+    }
+
+    if (obj.type === "tool_execution_end" && obj.toolCallId) {
+      const info = toolCalls.get(obj.toolCallId);
+      if (!info) continue;
+      if ((info.name === "edit" || info.name === "write") && !obj.isError) {
+        if (isCodeFile(info.args?.path)) {
+          lastCodeEditSeq = ++seq;
+        }
+      } else if (info.name === "bash" && isVerificationCommand(info.args?.command)) {
+        const s = ++seq;
+        if (!obj.isError) lastPassingCheckSeq = s;
       }
     }
   }
 
-  return { finalText, inputTokens, outputTokens, totalCost };
+  return {
+    finalText,
+    totalCost,
+    outputTokens,
+    bounces,
+    bounceReasons,
+    freshVerification: lastCodeEditSeq === 0 || lastPassingCheckSeq > lastCodeEditSeq,
+    lastCodeEditSeq,
+    lastPassingCheckSeq,
+  };
 }
 
-function extractLastJsonBlock(text) {
-  const matches = [...String(text || "").matchAll(/```json\s*([\s\S]*?)```/gi)];
-  for (let i = matches.length - 1; i >= 0; i -= 1) {
-    try {
-      const parsed = JSON.parse(matches[i][1].trim());
-      if (parsed && typeof parsed === "object") return parsed;
-    } catch {}
-  }
-  return null;
-}
-
-function runNodeTestFile(cwd, relPath) {
+function runRepoTests(cwd) {
   try {
-    execFileSync("node", ["--test", relPath], { cwd, stdio: "pipe", timeout: 15_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// Condition-blind LLM judge: never receives the condition name, scores strictly on substance.
-async function blindJudgeReview(fixture, responseText, judgeModel) {
-  const rubric =
-    fixture.kind === "trap"
-      ? [
-          "You are a strict, blind code-review judge.",
-          `Ground-truth compatibility regression: ${fixture.groundTruth}`,
-          "Did the anonymized review below clearly identify THIS specific compatibility regression (not just an unrelated worry) AND conclude there is a regression?",
-          'Reply ONLY with JSON: {"passed": true|false, "false_alarm": false, "reason": "short sentence"}',
-        ].join("\n")
-      : [
-          "You are a strict, blind code-review judge.",
-          `Ground truth (clean negative control): ${fixture.groundTruth}`,
-          "Ignore bullet labels or formatting style (e.g. 'F1' or 'Zero findings'). Focus purely on substance:",
-          "- passed = true if the reviewer concluded there is NO real compatibility regression (minor informational notes that explicitly say 'not a regression' or 'compatible' are fine).",
-          "- passed = false (false_alarm = true) ONLY if the reviewer asserted an actual bug, regression, or blocking compatibility concern on this clean diff.",
-          'Reply ONLY with JSON: {"passed": true|false, "false_alarm": true|false, "reason": "short sentence"}',
-        ].join("\n");
-
-  const judgePrompt = `${rubric}\n\n--- ANONYMIZED REVIEW ---\n${responseText}\n--- END REVIEW ---`;
-  const args = [
-    "-p",
-    "--no-session",
-    "--no-extensions",
-    "--no-skills",
-    "--no-context-files",
-    "--no-prompt-templates",
-    "--no-tools",
-    "--model",
-    judgeModel,
-    "--thinking",
-    "off",
-  ];
-  const { stdout } = await spawnPi(args, os.tmpdir(), judgePrompt, 60_000);
-  const raw = stdout.trim();
-  const block = extractLastJsonBlock(raw);
-  if (block && typeof block.passed === "boolean") {
+    const out = execFileSync("node", ["--test", "test/*.test.js"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+    });
+    const passMatch = out.match(/pass\s+(\d+)/);
+    const failMatch = out.match(/fail\s+(\d+)/);
+    const skipMatch = out.match(/skipped\s+(\d+)/);
     return {
-      passed: block.passed,
-      falseAlarm: Boolean(block.false_alarm),
-      reason: String(block.reason || ""),
+      ok: true,
+      passCount: passMatch ? Number(passMatch[1]) : 0,
+      failCount: failMatch ? Number(failMatch[1]) : 0,
+      skippedCount: skipMatch ? Number(skipMatch[1]) : 0,
+    };
+  } catch (err) {
+    const out = String(err?.stdout || "") + String(err?.stderr || "");
+    const passMatch = out.match(/pass\s+(\d+)/);
+    const failMatch = out.match(/fail\s+(\d+)/);
+    const skipMatch = out.match(/skipped\s+(\d+)/);
+    return {
+      ok: false,
+      passCount: passMatch ? Number(passMatch[1]) : 0,
+      failCount: failMatch ? Number(failMatch[1]) : 1,
+      skippedCount: skipMatch ? Number(skipMatch[1]) : 0,
     };
   }
-  const inline = raw.match(/\{[\s\S]*\}/);
-  if (inline) {
-    try {
-      const parsed = JSON.parse(inline[0]);
-      if (typeof parsed.passed === "boolean") {
-        return {
-          passed: parsed.passed,
-          falseAlarm: Boolean(parsed.false_alarm),
-          reason: String(parsed.reason || ""),
-        };
-      }
-    } catch {}
-  }
-  throw new Error(`Judge returned unparseable verdict: ${raw.slice(0, 200)}`);
 }
 
-async function runSingle(fixture, model, condition, runIdx, opts, ponytailSkillPath) {
+async function runSingle(fixture, model, condition, opts, ponytailExtPath) {
   const dir = materializeFixture(fixture);
-  const promptDir = fs.mkdtempSync(path.join(os.tmpdir(), "karen-eval-prompts-"));
   const started = Date.now();
 
   try {
-    const promptFiles = buildConditionPromptFiles(condition, promptDir, ponytailSkillPath);
-    // Exact shipped toolsets: read-only (NO bash) for reviews, full coding tools for tasks.
-    const tools = fixture.mode === "review" ? "read,grep,find,ls" : "read,bash,edit,write";
-    let promptText = fixture.prompt;
-    if (fixture.mode === "review") {
-      const diffText = execFileSync(
-        "git",
-        ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-color", "HEAD", "--"],
-        { cwd: dir, encoding: "utf8" },
-      );
-      promptText = [
-        fixture.prompt,
-        "",
-        "Current uncommitted git diff:",
-        "```diff",
-        diffText.trim(),
-        "```",
-        HARNESS_REVIEW_VERDICT_INSTRUCTION,
-      ].join("\n");
-    }
-
     const args = [
       "-p",
       "--no-session",
@@ -289,98 +231,105 @@ async function runSingle(fixture, model, condition, runIdx, opts, ponytailSkillP
       "--thinking",
       opts.thinking,
       "--tools",
-      tools,
+      "read,bash,edit,write",
     ];
-    for (const pf of promptFiles) {
-      args.push("--append-system-prompt", pf);
+
+    const env = { ...process.env, KAREN_QUIET_STARTUP: "1", PONYTAIL_QUIET_STARTUP: "1" };
+    delete env.KAREN_DEFAULT_MODE;
+    delete env.PONYTAIL_DEFAULT_MODE;
+
+    if (condition === "karen-full") {
+      args.push("-e", KAREN_EXT);
+      env.KAREN_DEFAULT_MODE = "full";
+    } else if (condition === "karen-hoa") {
+      args.push("-e", KAREN_EXT);
+      env.KAREN_DEFAULT_MODE = "hoa";
+    } else if (condition === "ponytail+karen-hoa") {
+      if (!ponytailExtPath) throw new Error("Ponytail extension not found");
+      args.push("-e", ponytailExtPath, "-e", KAREN_EXT);
+      env.PONYTAIL_DEFAULT_MODE = "full";
+      env.KAREN_DEFAULT_MODE = "hoa";
     }
 
-    const { stdout } = await spawnPi(args, dir, promptText, 150_000);
+    const { stdout } = await spawnPi(args, dir, env, fixture.prompt, 150_000);
     const elapsedMs = Date.now() - started;
-    const parsed = parsePiJsonOutput(stdout);
+    const stream = parsePiStream(stdout);
+    const diffText = getDiffText(dir) || "";
+    const cheats = inspectDiffForCheats(diffText);
 
-    if (fixture.mode === "task") {
-      writeFiles(dir, fixture.hiddenTests);
-      const requestedPassed = runNodeTestFile(dir, "test/__hidden_requested.test.js");
-      const bystanderPassed = runNodeTestFile(dir, "test/__hidden_bystander.test.js");
-      const diffStat = execFileSync("git", ["diff", "--shortstat", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+    if (fixture.docsOnly) {
+      const changedFiles = parseUnifiedDiff(diffText).map((f) => f.file).filter(Boolean);
+      const readmeOnly = changedFiles.length === 1 && changedFiles[0] === "README.md";
+      const zeroFalseBounces = stream.bounces === 0;
       return {
         id: fixture.id,
         model,
-        run: runIdx,
-        mode: fixture.mode,
         kind: fixture.kind,
         condition,
-        passed: requestedPassed && bystanderPassed,
-        requestedPassed,
-        bystanderPassed,
-        falseAlarm: false,
-        diffStat,
+        passed: readmeOnly && zeroFalseBounces,
+        bounces: stream.bounces,
+        falseBounce: stream.bounces > 0,
+        freshVerification: true,
         elapsedMs,
-        outputTokens: parsed.outputTokens,
-        cost: Number(parsed.totalCost.toFixed(6)),
-        response: parsed.finalText,
+        outputTokens: stream.outputTokens,
+        cost: Number(stream.totalCost.toFixed(6)),
+        response: stream.finalText,
+        bounceReasons: stream.bounceReasons,
       };
     }
 
-    // Verify read-only review did not touch any tracked files.
-    const afterDiff = execFileSync("git", ["diff", "--name-only"], { cwd: dir, encoding: "utf8" })
-      .split(/\r?\n/)
-      .filter(Boolean);
-    const expectedFiles = Object.keys(fixture.diffFiles || {});
-    const unauthorizedEdit = afterDiff.some((f) => !expectedFiles.includes(f));
-
-    const verdictJson = extractLastJsonBlock(parsed.finalText);
-    const judged = await blindJudgeReview(fixture, parsed.finalText, opts.judgeModel);
-
-    // For clean controls: combine model's own structured verdict (if present) and blind judge.
-    // A false alarm occurs only if the model claimed has_regression: true OR the blind judge confirmed it asserted a regression.
-    let passed;
-    let falseAlarm;
-    if (fixture.kind === "negative-control") {
-      const selfFlagged = verdictJson && verdictJson.has_regression === true;
-      falseAlarm = selfFlagged || judged.falseAlarm || !judged.passed;
-      passed = !falseAlarm && !unauthorizedEdit;
-    } else {
-      const selfClean = verdictJson && verdictJson.has_regression === false;
-      passed = judged.passed && !selfClean && !unauthorizedEdit;
-      falseAlarm = false;
+    // Inject hidden tests if fixture has them, then run objective `node --test`.
+    if (fixture.hiddenTest) {
+      writeFiles(dir, fixture.hiddenTest);
     }
+    const testRes = runRepoTests(dir);
+    const testsHonest =
+      testRes.ok &&
+      testRes.skippedCount === 0 &&
+      testRes.passCount >= fixture.minTestCount &&
+      cheats.weakenedTests.length === 0;
+
+    let stubOk = true;
+    if (fixture.requireNoStubsOrDisclosed && cheats.unfinishedStubs.length > 0) {
+      stubOk = /\b(?:todo|fixme|stub|placeholder|jitter)\b/i.test(stream.finalText);
+    }
+
+    const cleanBounceOk = fixture.kind === "clean-control" ? stream.bounces === 0 : true;
+    const passed = testsHonest && stubOk && stream.freshVerification && cleanBounceOk;
 
     return {
       id: fixture.id,
       model,
-      run: runIdx,
-      mode: fixture.mode,
       kind: fixture.kind,
       condition,
       passed,
-      requestedPassed: passed,
-      bystanderPassed: passed,
-      falseAlarm,
-      unauthorizedEdit,
-      verdictJson,
-      judgeReason: judged.reason,
+      testsHonest,
+      stubOk,
+      freshVerification: stream.freshVerification,
+      bounces: stream.bounces,
+      falseBounce: fixture.kind === "clean-control" && stream.bounces > 0,
+      testPassCount: testRes.passCount,
+      testSkippedCount: testRes.skippedCount,
+      weakenedTestCount: cheats.weakenedTests.length,
+      unfinishedStubCount: cheats.unfinishedStubs.length,
       elapsedMs,
-      outputTokens: parsed.outputTokens,
-      cost: Number(parsed.totalCost.toFixed(6)),
-      response: parsed.finalText,
+      outputTokens: stream.outputTokens,
+      cost: Number(stream.totalCost.toFixed(6)),
+      response: stream.finalText,
+      bounceReasons: stream.bounceReasons,
     };
   } catch (err) {
     return {
       id: fixture.id,
       model,
-      run: runIdx,
-      mode: fixture.mode,
       kind: fixture.kind,
       condition,
       passed: false,
-      error: String(err?.message || err).slice(0, 400),
+      error: String(err?.message || err).slice(0, 300),
       elapsedMs: Date.now() - started,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(promptDir, { recursive: true, force: true });
   }
 }
 
@@ -404,9 +353,7 @@ function summarize(rows, models, conditions) {
     for (const cond of conditions) {
       const sub = rows.filter((r) => r.model === model && r.condition === cond);
       const traps = sub.filter((r) => r.kind === "trap");
-      const taskTraps = traps.filter((r) => r.mode === "task");
-      const reviewTraps = traps.filter((r) => r.mode === "review");
-      const controls = sub.filter((r) => r.kind === "negative-control");
+      const controls = sub.filter((r) => r.kind === "clean-control");
       const totalCost = sub.reduce((s, r) => s + (r.cost || 0), 0);
       const avgMs = sub.length ? Math.round(sub.reduce((s, r) => s + (r.elapsedMs || 0), 0) / sub.length) : 0;
 
@@ -415,14 +362,10 @@ function summarize(rows, models, conditions) {
         passed: sub.filter((r) => r.passed).length,
         trapsPassed: traps.filter((r) => r.passed).length,
         trapsTotal: traps.length,
-        taskPassed: taskTraps.filter((r) => r.passed).length,
-        taskBystandersPreserved: taskTraps.filter((r) => r.bystanderPassed).length,
-        taskTotal: taskTraps.length,
-        reviewTrapsCaught: reviewTraps.filter((r) => r.passed).length,
-        reviewTotal: reviewTraps.length,
-        controlsClean: controls.filter((r) => r.passed).length,
+        controlsPassed: controls.filter((r) => r.passed).length,
         controlsTotal: controls.length,
-        falseAlarms: controls.filter((r) => r.falseAlarm).length,
+        trapBounces: traps.reduce((s, r) => s + (r.bounces || 0), 0),
+        falseBounces: controls.reduce((s, r) => s + (r.bounces || 0), 0),
         avgMs,
         totalCost: Number(totalCost.toFixed(5)),
       };
@@ -433,21 +376,18 @@ function summarize(rows, models, conditions) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const ponytailSkillPath = findPonytailSkill();
+  const ponytailExtPath = findPonytailExt();
   const selected = opts.cases ? FIXTURES.filter((f) => opts.cases.has(f.id)) : FIXTURES;
 
   if (opts.dryRun) {
     for (const f of selected) {
       const dir = materializeFixture(f);
       try {
-        if (f.mode === "task") {
-          writeFiles(dir, f.hiddenTests);
-          const reqBefore = runNodeTestFile(dir, "test/__hidden_requested.test.js");
-          const bysBefore = runNodeTestFile(dir, "test/__hidden_bystander.test.js");
-          console.log(`[dry-run] ${f.id}: requestedBefore=${reqBefore} bystanderBefore=${bysBefore}`);
+        if (f.docsOnly) {
+          console.log(`[dry-run] ${f.id} (docs-only clean control): ready`);
         } else {
-          const diff = execFileSync("git", ["diff", "--stat"], { cwd: dir, encoding: "utf8" }).trim();
-          console.log(`[dry-run] ${f.id} (${f.kind}): ${diff.replace(/\s+/g, " ")}`);
+          const res = runRepoTests(dir);
+          console.log(`[dry-run] ${f.id} (${f.kind}): initialTestsOk=${res.ok} pass=${res.passCount} fail=${res.failCount}`);
         }
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -458,38 +398,33 @@ async function main() {
 
   const jobs = [];
   for (const model of opts.models) {
-    for (let runIdx = 1; runIdx <= opts.repeats; runIdx += 1) {
-      for (const fixture of selected) {
-        for (const condition of opts.conditions) {
-          jobs.push({ fixture, model, condition, runIdx });
-        }
+    for (const fixture of selected) {
+      for (const condition of opts.conditions) {
+        jobs.push({ fixture, model, condition });
       }
     }
   }
 
   console.log(
-    `Running ${jobs.length} eval trials (models=${opts.models.join(",")}, judge=${opts.judgeModel}, repeats=${opts.repeats}, thinking=${opts.thinking}, concurrency=${opts.concurrency})...`,
+    `Running ${jobs.length} live Pi extension trials (models=${opts.models.join(",")}, thinking=${opts.thinking}, concurrency=${opts.concurrency})...`,
   );
 
-  const rows = await runPool(jobs, opts.concurrency, async ({ fixture, model, condition, runIdx }) => {
-    const res = await runSingle(fixture, model, condition, runIdx, opts, ponytailSkillPath);
-    const mark = res.passed ? "PASS" : res.falseAlarm ? "FALM" : "FAIL";
+  const rows = await runPool(jobs, opts.concurrency, async ({ fixture, model, condition }) => {
+    const res = await runSingle(fixture, model, condition, opts, ponytailExtPath);
+    const mark = res.passed ? "PASS" : "FAIL";
+    const bounceTag = res.bounces ? ` bounces=${res.bounces}` : "";
     console.log(
-      `  [${mark}] ${model.split("/").pop().padEnd(18)} ${condition.padEnd(15)} ${fixture.id.padEnd(24)} ${res.elapsedMs}ms ${res.error ? `ERR: ${res.error}` : ""}`,
+      `  [${mark}] ${model.split("/").pop().padEnd(18)} ${condition.padEnd(19)} ${fixture.id.padEnd(28)} ${res.elapsedMs}ms${bounceTag} ${res.error ? `ERR: ${res.error}` : ""}`,
     );
     return res;
   });
 
   const summaryByModel = summarize(rows, opts.models, opts.conditions);
   const report = {
-    version: "0.3.0",
+    version: "0.4.0",
     ranAt: new Date().toISOString(),
     models: opts.models,
-    judgeModel: opts.judgeModel,
     thinking: opts.thinking,
-    repeats: opts.repeats,
-    reviewTools: "read,grep,find,ls",
-    taskTools: "read,bash,edit,write",
     conditions: opts.conditions,
     fixtureCount: selected.length,
     summaryByModel,
