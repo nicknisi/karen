@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Claude Code Stop hook for Karen ("Show Me the Receipt").
-// Reads Stop hook JSON from stdin ({ transcript_path, cwd, stop_hook_active }),
-// reconstructs the current turn's edit/check timeline from the JSONL transcript,
-// runs core/receipt.js, and blocks premature completion once when receipts fail.
+// Validated against real Claude Code ~/.claude/projects/*/*.jsonl schema:
+// - Filters strictly to top-level `type === "user"` and `type === "assistant"`
+//   (ignoring `api-request-blob`, `file-history-snapshot`, `cost-state`, etc.)
+// - Skips `isMeta: true` and `isSidechain: true` user records when locating the turn boundary
+// - Tracks Edit, Write, MultiEdit, NotebookEdit, and Bash tool calls + tool results
 
 import fs from "node:fs";
 import { getDiffText } from "../core/git.js";
@@ -20,26 +22,42 @@ function extractText(content) {
   return "";
 }
 
+function isConversationRecord(rec) {
+  if (!rec || typeof rec !== "object") return false;
+  // Real Claude Code JSONL includes non-conversation blobs (`api-request-blob`, `cost-state`, etc.)
+  // whose nested `message.role` can still be "user"/"assistant". Require explicit type when present.
+  if (rec.type !== undefined) {
+    return rec.type === "user" || rec.type === "assistant";
+  }
+  const role = rec.message?.role;
+  return role === "user" || role === "assistant";
+}
+
+function isRealUserTurnStart(rec) {
+  if (rec.isMeta === true || rec.isSidechain === true) return false;
+  const msg = rec.message || rec;
+  if (msg?.role !== "user") return false;
+  if (typeof msg.content === "string") return msg.content.trim().length > 0;
+  if (Array.isArray(msg.content)) {
+    const isToolResultOnly = msg.content.length > 0 && msg.content.every((b) => b?.type === "tool_result");
+    return !isToolResultOnly && msg.content.length > 0;
+  }
+  return false;
+}
+
 export function parseClaudeTranscriptTurn(jsonlText) {
   const lines = String(jsonlText || "").split(/\r?\n/).filter((l) => l.trim());
   const records = [];
   for (const line of lines) {
     try {
-      records.push(JSON.parse(line));
+      const rec = JSON.parse(line);
+      if (isConversationRecord(rec)) records.push(rec);
     } catch {}
   }
 
-  // Locate the last genuine user text message (not a tool_result block).
   let startIdx = 0;
   for (let i = records.length - 1; i >= 0; i -= 1) {
-    const rec = records[i];
-    const msg = rec?.message || rec;
-    if (msg?.role !== "user") continue;
-    const isToolResultOnly =
-      Array.isArray(msg.content) &&
-      msg.content.length > 0 &&
-      msg.content.every((b) => b?.type === "tool_result");
-    if (!isToolResultOnly) {
+    if (isRealUserTurnStart(records[i])) {
       startIdx = i;
       break;
     }
@@ -52,34 +70,32 @@ export function parseClaudeTranscriptTurn(jsonlText) {
   let finalReply = "";
 
   for (let i = startIdx; i < records.length; i += 1) {
-    const msg = records[i]?.message || records[i];
-    if (!msg || !Array.isArray(msg.content)) {
-      if (msg?.role === "assistant" && typeof msg.content === "string" && msg.content.trim()) {
-        finalReply = msg.content;
-      }
-      continue;
-    }
+    if (records[i].isSidechain === true) continue;
+    const msg = records[i].message || records[i];
+    if (!msg) continue;
 
     if (msg.role === "assistant") {
       const txt = extractText(msg.content);
       if (txt.trim()) finalReply = txt;
-      for (const block of msg.content) {
-        if (block?.type === "tool_use" && block.id) {
-          toolCalls.set(block.id, {
-            name: String(block.name || "").toLowerCase(),
-            input: block.input || {},
-          });
+      if (Array.isArray(msg.content)) {
+        for (const block of msg.content) {
+          if (block?.type === "tool_use" && block.id) {
+            toolCalls.set(block.id, {
+              name: String(block.name || "").toLowerCase(),
+              input: block.input || {},
+            });
+          }
         }
       }
-    } else if (msg.role === "user") {
+    } else if (msg.role === "user" && Array.isArray(msg.content)) {
       for (const block of msg.content) {
         if (block?.type !== "tool_result" || !block.tool_use_id) continue;
         const call = toolCalls.get(block.tool_use_id);
         if (!call) continue;
         const isErr = Boolean(block.is_error);
 
-        if (call.name === "edit" || call.name === "write" || call.name === "multiedit") {
-          const p = call.input?.file_path || call.input?.path;
+        if (call.name === "edit" || call.name === "write" || call.name === "multiedit" || call.name === "notebookedit") {
+          const p = call.input?.file_path || call.input?.notebook_path || call.input?.path;
           if (!isErr && typeof p === "string" && p.trim()) {
             edits.push({ seq: ++seq, path: p.trim() });
           }
@@ -106,7 +122,6 @@ export function evaluateStopHookInput(payload, opts = {}) {
   if (!mode || mode === "off" || mode === "mild") {
     return { allow: true };
   }
-  // Built-in anti-loop guard: never block twice on Claude Code Stop retries.
   if (payload?.stop_hook_active) {
     return { allow: true };
   }
@@ -165,6 +180,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       }
     })
     .catch(() => {
-      // Never crash Claude Code on hook read errors; fail open cleanly.
+      // Fail open on unexpected hook read errors so Claude Code is never wedged.
     });
 }

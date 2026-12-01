@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getDiffTextAsync } from "../core/git.js";
+import { analyzeBlastRadius, analyzeBlastRadiusAsync } from "../core/blast-radius.js";
+import { getDiffTextAsync, hashCodeDiff } from "../core/git.js";
 import {
   auditReceipt,
   formatBouncePrompt,
@@ -14,6 +15,7 @@ import {
   RUNTIME_MODES,
   getDefaultMode,
   getHideStatus,
+  getNoNudge,
   getQuietStartup,
   isDeactivationCommand,
   normalizeMode,
@@ -130,21 +132,28 @@ function extractMessageText(message) {
 
 export default function karenExtension(pi, deps = {}) {
   const readDiffAsync = deps.getDiffTextAsync || getDiffTextAsync;
+  const scanBlastAsync = deps.analyzeBlastRadiusAsync || analyzeBlastRadiusAsync;
 
   let currentMode = DEFAULT_MODE;
   let configuredDefaultMode = getDefaultMode();
   let hideStatus = getHideStatus();
+  let noNudge = getNoNudge();
   let isActive = false;
   let lastCtx = null;
 
-  // Per-user-turn receipt ledger
+  // Per-user-turn receipt ledger + baseline dirty-tree snapshot
   let seq = 0;
   let bounces = 0;
   let inBounceContinuation = false;
   let edits = [];
   let checks = [];
   let lastAssistantText = "";
+  let baselineDiffText = null;
+  let baselineCodeHash = null;
+  let lastVerifiedCodeHash = null;
   let statusNote = null;
+  let nudgeBadge = null;
+  let scanSeq = 0;
   const inflightTools = new Map();
 
   function resetLedger() {
@@ -154,6 +163,9 @@ export default function karenExtension(pi, deps = {}) {
     edits = [];
     checks = [];
     lastAssistantText = "";
+    baselineDiffText = null;
+    baselineCodeHash = null;
+    lastVerifiedCodeHash = null;
     statusNote = null;
     inflightTools.clear();
   }
@@ -172,7 +184,11 @@ export default function karenExtension(pi, deps = {}) {
     }
 
     if (!currentMode || currentMode === "off") {
-      c.ui.setStatus("karen", undefined);
+      if (nudgeBadge && !noNudge) {
+        c.ui.setStatus("karen", theme.fg("dim", "○ ") + theme.fg("muted", nudgeBadge));
+      } else {
+        c.ui.setStatus("karen", undefined);
+      }
       return;
     }
 
@@ -187,19 +203,40 @@ export default function karenExtension(pi, deps = {}) {
     );
   }
 
+  async function refreshBlastNudgeAsync(ctx) {
+    const mySeq = ++scanSeq;
+    if (noNudge || currentMode !== "off") {
+      nudgeBadge = null;
+      syncStatus(ctx);
+      return;
+    }
+    try {
+      const report = await scanBlastAsync(ctx?.cwd || process.cwd());
+      if (mySeq !== scanSeq || currentMode !== "off" || noNudge) return;
+      nudgeBadge = report?.badge || null;
+    } catch {
+      if (mySeq !== scanSeq) return;
+      nudgeBadge = null;
+    }
+    syncStatus(ctx);
+  }
+
   function setMode(mode, ctx) {
     const normalized = normalizeMode(mode);
     if (!normalized) return;
 
+    scanSeq += 1;
     currentMode = normalized;
     statusNote = null;
+    if (normalized !== "off") nudgeBadge = null;
     pi.appendEntry("karen-mode", { mode: normalized });
     syncStatus(ctx);
     ctx?.ui?.notify?.(`Karen receipt gate set to ${normalized}.`, "info");
   }
 
   async function runOneShotCheck(baseRef, ctx) {
-    const diffText = await readDiffAsync(ctx?.cwd || process.cwd(), baseRef || null);
+    const cwd = ctx?.cwd || process.cwd();
+    const diffText = await readDiffAsync(cwd, baseRef || null);
     if (diffText === null) {
       ctx?.ui?.notify?.("Karen check failed: invalid ref or not inside a git repository.", "warning");
       return;
@@ -208,18 +245,26 @@ export default function karenExtension(pi, deps = {}) {
       ctx?.ui?.notify?.("Karen check: no diff to inspect.", "info");
       return;
     }
+
     const { weakenedTests, unfinishedStubs } = inspectDiffForCheats(diffText);
-    const items = currentMode === "hoa" ? [...weakenedTests, ...unfinishedStubs] : weakenedTests;
-    if (!items.length) {
-      const stubNote =
-        unfinishedStubs.length && currentMode !== "hoa"
-          ? ` (${unfinishedStubs.length} TODO/stub line(s) flagged in hoa mode)`
-          : "";
-      ctx?.ui?.notify?.(`Karen check: clean diff, zero weakened tests.${stubNote}`, "info");
+    const blast = await scanBlastAsync(cwd, { diffText, minCallers: 1 });
+    const receiptItems = currentMode === "hoa" ? [...weakenedTests, ...unfinishedStubs] : weakenedTests;
+
+    const parts = [];
+    if (receiptItems.length) {
+      parts.push(...receiptItems.slice(0, 3).map((v) => `[${v.code}] ${v.summary}`));
+    }
+    if (blast?.callerHits?.length) {
+      parts.push(...blast.callerHits.slice(0, 2).map((h) => h.summary));
+    }
+
+    if (!parts.length) {
+      ctx?.ui?.notify?.("Karen check: clean diff (0 weakened tests, 0 untouched-caller alerts).", "info");
       return;
     }
-    const summary = items.slice(0, 4).map((v) => v.summary).join("; ");
-    ctx?.ui?.notify?.(`Karen check found ${items.length} issue(s): ${summary}`, "warning");
+
+    const level = receiptItems.length ? "warning" : "info";
+    ctx?.ui?.notify?.(`Karen check: ${parts.join("; ")}`, level);
   }
 
   pi.registerCommand("karen", {
@@ -264,7 +309,7 @@ export default function karenExtension(pi, deps = {}) {
   });
 
   pi.registerCommand("karen-check", {
-    description: "Zero-LLM check of current diff for weakened/skipped tests and stubs",
+    description: "Zero-LLM check of current diff for weakened tests, stubs, and untouched callers",
     handler: async (args, ctx) => runOneShotCheck(String(args || "").trim() || null, ctx),
   });
 
@@ -277,7 +322,9 @@ export default function karenExtension(pi, deps = {}) {
   });
 
   function restoreSessionMode(ctx) {
+    scanSeq += 1;
     resetLedger();
+    nudgeBadge = null;
     const entries = ctx?.sessionManager?.getBranch?.() || ctx?.sessionManager?.getEntries?.() || [];
     currentMode = resolveSessionMode(entries, configuredDefaultMode);
     syncStatus(ctx);
@@ -286,6 +333,7 @@ export default function karenExtension(pi, deps = {}) {
   pi.on("session_start", async (_event, ctx) => {
     configuredDefaultMode = getDefaultMode();
     hideStatus = getHideStatus();
+    noNudge = getNoNudge();
     restoreSessionMode(ctx);
     if (currentMode !== "off" && !getQuietStartup()) {
       ctx?.ui?.notify?.(`Karen receipt gate loaded: ${currentMode}`, "info");
@@ -296,10 +344,17 @@ export default function karenExtension(pi, deps = {}) {
     restoreSessionMode(ctx);
   });
 
-  pi.on("before_agent_start", async (event) => {
-    // Only reset ledger on a fresh user run, never when continuing from Karen's own bounce.
+  pi.on("before_agent_start", async (event, ctx) => {
     if (!inBounceContinuation) {
       resetLedger();
+      // Snapshot dirty-tree baseline so pre-existing TODOs/.skips never blame the agent.
+      if (currentMode && currentMode !== "off") {
+        const baseDiff = await readDiffAsync(ctx?.cwd || lastCtx?.cwd || process.cwd());
+        if (typeof baseDiff === "string") {
+          baselineDiffText = baseDiff;
+          baselineCodeHash = hashCodeDiff(baseDiff);
+        }
+      }
     }
 
     if (!currentMode || currentMode === "off") {
@@ -337,7 +392,7 @@ export default function karenExtension(pi, deps = {}) {
     });
   });
 
-  pi.on("tool_execution_end", async (event) => {
+  pi.on("tool_execution_end", async (event, ctx) => {
     const info = inflightTools.get(event?.toolCallId) || {
       toolName: String(event?.toolName || "").toLowerCase(),
       args: event?.args || {},
@@ -354,12 +409,20 @@ export default function karenExtension(pi, deps = {}) {
     if (info.toolName === "bash" && typeof info.args?.command === "string") {
       const command = info.args.command.trim();
       if (isVerificationCommand(command)) {
+        const passed = !event?.isError;
         checks.push({
           seq: ++seq,
           command,
-          passed: !event?.isError,
+          passed,
           isVerification: true,
         });
+        // Snapshot exact code-diff hash at the moment verification passed (catches bash/formatter edits later).
+        if (passed && currentMode && currentMode !== "off") {
+          const verifiedDiff = await readDiffAsync(ctx?.cwd || lastCtx?.cwd || process.cwd());
+          if (typeof verifiedDiff === "string") {
+            lastVerifiedCodeHash = hashCodeDiff(verifiedDiff);
+          }
+        }
       }
     }
   });
@@ -376,18 +439,26 @@ export default function karenExtension(pi, deps = {}) {
     syncStatus(ctx);
   });
 
-  // Actionable completion boundary: audit deterministic receipts and bounce back if missing/cheated.
   pi.on("agent_before_settle", async (event, ctx) => {
     if (!currentMode || currentMode === "off") return;
     if (event?.aborted) return;
-    if (!edits.length && !checks.length) return;
 
-    const diffText = (await readDiffAsync(ctx?.cwd || process.cwd())) || "";
+    const cwd = ctx?.cwd || lastCtx?.cwd || process.cwd();
+    const diffText = await readDiffAsync(cwd);
+    const currentCodeHash = typeof diffText === "string" ? hashCodeDiff(diffText) : null;
+    const hashChanged = baselineCodeHash !== null && currentCodeHash !== null && currentCodeHash !== baselineCodeHash;
+
+    if (!edits.length && !checks.length && !hashChanged) return;
+
     const audit = auditReceipt({
       edits,
       checks,
       finalReply: lastAssistantText,
-      diffText,
+      diffText: diffText || "",
+      baselineDiffText,
+      baselineCodeHash,
+      lastVerifiedCodeHash,
+      currentCodeHash,
       level: currentMode,
     });
 
@@ -419,7 +490,6 @@ export default function karenExtension(pi, deps = {}) {
       };
     }
 
-    // Either mild mode (limit 0) or bounce cap reached: settle cleanly and warn the user.
     statusNote = `${audit.violations.length} receipt issue${audit.violations.length === 1 ? "" : "s"}`;
     syncStatus(ctx);
     const summary = audit.violations.slice(0, 3).map((v) => `[${v.code}] ${v.summary}`).join("; ");
@@ -429,8 +499,20 @@ export default function karenExtension(pi, deps = {}) {
   pi.on("agent_settled", async (_event, ctx) => {
     isActive = false;
     inBounceContinuation = false;
-    syncStatus(ctx);
+    if (currentMode === "off") {
+      void refreshBlastNudgeAsync(ctx);
+    } else {
+      syncStatus(ctx);
+    }
   });
 }
 
-export { ACTIVE_LEVELS, DEFAULT_MODE, RUNTIME_MODES, getDefaultMode, writeDefaultMode };
+export {
+  ACTIVE_LEVELS,
+  DEFAULT_MODE,
+  RUNTIME_MODES,
+  analyzeBlastRadius,
+  analyzeBlastRadiusAsync,
+  getDefaultMode,
+  writeDefaultMode,
+};

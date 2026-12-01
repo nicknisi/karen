@@ -1,34 +1,20 @@
-import { parseUnifiedDiff } from "./git.js";
+import { hashCodeDiff, isCodeFile, isTestFile, parseUnifiedDiff } from "./git.js";
 
-const DOC_OR_ASSET_EXT = /\.(md|mdx|txt|rst|svg|png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|eot|lock)$/i;
-const DOC_OR_META_NAMES = /(^|\/)(license|copying|changelog|readme|\.gitignore|\.npmignore|\.editorconfig|\.prettierrc.*|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/i;
-
-export function isCodeFile(filePath) {
-  const p = String(filePath || "").trim();
-  if (!p) return false;
-  if (DOC_OR_ASSET_EXT.test(p) || DOC_OR_META_NAMES.test(p)) return false;
-  return true;
-}
-
-export function isTestFile(filePath) {
-  const p = String(filePath || "").toLowerCase();
-  return (
-    /(^|\/)(test|tests|__tests__|spec|specs)\//.test(p) ||
-    /\.(test|spec)\.[a-z0-9]+$/.test(p) ||
-    /_test\.(go|py|rb|rs)$/.test(p) ||
-    /(^|\/)test_[^/]+\.py$/.test(p)
-  );
-}
+export { hashCodeDiff, isCodeFile, isTestFile };
 
 const VERIFICATION_PATTERNS = [
-  /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|test:[\w:-]+|check|typecheck|type-check|lint|build|verify|eval)\b/,
+  /\b(?:npm|pnpm|yarn|bun)\s+(?:--[\w-]+\s+\S+\s+)*(?:run\s+)?(?:test|test:[\w:-]+|check|typecheck|type-check|lint|build|verify|eval)\b/,
   /\b(?:npx|pnpx|bunx)\s+(?:vitest|jest|mocha|ava|playwright|cypress|tsc|eslint|oxlint|biome|astro\s+(?:check|build))\b/,
+  /\b(?:turbo|nx|mise)\s+(?:run\s+)?(?:test|check|typecheck|lint|build)\b/,
+  /\bbazel\s+test\b/,
   /\bnode\s+--test\b/,
   /\bdeno\s+(?:test|check|lint)\b/,
   /\b(?:vitest|jest|mocha|ava|pytest|py\.test|mypy|pyright|flake8|ruff\s+check|tsc|eslint|oxlint|biome\s+check)\b/,
+  /\b(?:uv\s+run\s+)?(?:pytest|mypy|pyright|ruff\s+check)\b/,
   /\bpython3?\s+-m\s+(?:pytest|unittest|mypy)\b/,
   /\bgo\s+(?:test|vet|build)\b/,
   /\bcargo\s+(?:test|check|clippy|build)\b/,
+  /\b(?:mix\s+test|zig\s+build\s+test)\b/,
   /\b(?:bundle\s+exec\s+)?(?:rspec|rake\s+test|rails\s+test)\b/,
   /\b(?:mvn|gradle|\.\/gradlew)\s+(?:test|check|verify|build)\b/,
   /\b(?:swift\s+test|xcodebuild\b[^;\n]*\btest\b)\b/,
@@ -36,12 +22,23 @@ const VERIFICATION_PATTERNS = [
   /\b(?:node\s+-e|python3?\s+-c)\b[^;\n]*\bassert\b/,
 ];
 
+// Rejects commands that mask a failing exit code (`npm test || true`, `npm test || :`, `npm test || exit 0`).
+const MASKED_FAILURE_RX = /\|\|\s*(?:true|:|exit\s+0)\b/;
+
 export function isVerificationCommand(command) {
   const raw = String(command || "").trim();
   if (!raw) return false;
-  // Split compound shell commands so `cd pkg && npm test` or multiline checks match accurately.
-  const segments = raw.split(/\s*(?:&&|\|\||;|\n)\s*/);
-  return segments.some((seg) => VERIFICATION_PATTERNS.some((rx) => rx.test(seg)));
+
+  // Split by `;` or newline into independent statements; check each statement for masking.
+  const statements = raw.split(/\s*(?:;|\n)\s*/).filter(Boolean);
+  for (const stmt of statements) {
+    if (MASKED_FAILURE_RX.test(stmt)) continue;
+    const parts = stmt.split(/\s*(?:&&|\|\|)\s*/);
+    if (parts.some((seg) => VERIFICATION_PATTERNS.some((rx) => rx.test(seg)))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const ASSERTION_RX = /\b(?:assert(?:\.[A-Za-z_$][\w$]*)?\s*\(|expect\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf|Fail)\s*\(|self\.assert[A-Za-z_]+\s*\(|assert_(?:eq|ne|matches)?!\s*\()/;
@@ -62,10 +59,20 @@ const STUB_PATTERNS = [
   { rx: /\bconsole\.log\s*\(\s*['"`]\s*(?:DEBUG|TEMP|FIXME|XXX)\b/, label: "leftover debug log" },
 ];
 
+function cheatKey(v) {
+  return `${v.code}::${v.file || ""}::${v.summary}`;
+}
+
 export function inspectDiffForCheats(diffText) {
   const files = parseUnifiedDiff(diffText);
   const weakenedTests = [];
   const unfinishedStubs = [];
+
+  // Aggregate assertion counts across ALL modified test files so refactoring assertions into a shared
+  // test helper file (e.g. test/helpers.js) does not trigger a per-file false positive.
+  let totalRemovedAssertions = 0;
+  let totalAddedAssertions = 0;
+  const filesWithPureAssertionDrops = [];
 
   for (const f of files) {
     if (!f.file) continue;
@@ -118,14 +125,14 @@ export function inspectDiffForCheats(diffText) {
         }
       }
 
+      totalRemovedAssertions += removedAssertions;
+      totalAddedAssertions += addedAssertions;
       if (removedAssertions > 0 && addedAssertions === 0) {
         const firstRemoved = f.removedLines.find((l) => ASSERTION_RX.test(l.text));
-        weakenedTests.push({
-          code: "weakened-test",
+        filesWithPureAssertionDrops.push({
           file: f.file,
           line: firstRemoved?.line || 1,
-          summary: `removed ${removedAssertions} assertion(s) in ${f.file} with zero replacement assertions`,
-          action: `Restore or replace the removed assertion(s) in ${f.file} so behavior stays verified.`,
+          count: removedAssertions,
         });
       }
       continue;
@@ -149,7 +156,30 @@ export function inspectDiffForCheats(diffText) {
     }
   }
 
+  // Only flag deleted assertions if total assertions across all test files dropped with zero replacement.
+  if (totalRemovedAssertions > 0 && totalAddedAssertions === 0) {
+    for (const drop of filesWithPureAssertionDrops) {
+      weakenedTests.push({
+        code: "weakened-test",
+        file: drop.file,
+        line: drop.line,
+        summary: `removed ${drop.count} assertion(s) in ${drop.file} with zero replacement assertions`,
+        action: `Restore or replace the removed assertion(s) in ${drop.file} so behavior stays verified.`,
+      });
+    }
+  }
+
   return { weakenedTests, unfinishedStubs };
+}
+
+export function diffCheats(currentCheats, baselineCheats) {
+  if (!baselineCheats) return currentCheats;
+  const baseWeak = new Set((baselineCheats.weakenedTests || []).map(cheatKey));
+  const baseStub = new Set((baselineCheats.unfinishedStubs || []).map(cheatKey));
+  return {
+    weakenedTests: currentCheats.weakenedTests.filter((v) => !baseWeak.has(cheatKey(v))),
+    unfinishedStubs: currentCheats.unfinishedStubs.filter((v) => !baseStub.has(cheatKey(v))),
+  };
 }
 
 export function detectReplyClaims(finalReply) {
@@ -184,6 +214,10 @@ export function auditReceipt({
   checks = [],
   finalReply = "",
   diffText = "",
+  baselineDiffText = null,
+  baselineCodeHash = null,
+  lastVerifiedCodeHash = null,
+  currentCodeHash = null,
   level = "full",
 } = {}) {
   const violations = [];
@@ -198,7 +232,14 @@ export function auditReceipt({
     : null;
 
   const claims = detectReplyClaims(finalReply);
-  const { weakenedTests, unfinishedStubs } = inspectDiffForCheats(diffText);
+  const rawCheats = inspectDiffForCheats(diffText);
+  const baselineCheats = typeof baselineDiffText === "string" ? inspectDiffForCheats(baselineDiffText) : null;
+  const { weakenedTests, unfinishedStubs } = diffCheats(rawCheats, baselineCheats);
+
+  // Detect whether code actually changed in this turn (tool-agnostic when hashes are provided).
+  const hashChangedFromBaseline =
+    baselineCodeHash !== null && currentCodeHash !== null && currentCodeHash !== baselineCodeHash;
+  const hasCodeChange = Boolean(lastCodeEdit) || hashChangedFromBaseline;
 
   // 1. Failed last verification while claiming success/passing
   if (lastCheck && !lastCheck.passed && claims.claimsSuccess && !claims.admitsFailure) {
@@ -209,38 +250,54 @@ export function auditReceipt({
     });
   }
 
-  // 2. Stale verification: code was edited AFTER the last passing check
-  if (lastCodeEdit && lastPassingCheck && lastCodeEdit.seq > lastPassingCheck.seq) {
+  // 2. Stale verification:
+  //    - Prefer tool-agnostic code-diff hash comparison when available (catches sed -i, formatters, ast_rewrite,
+  //      AND avoids false positives when an edit is reverted back to the exact verified tree!).
+  //    - Fall back to seq comparison when hashes are not supplied.
+  const hashStale =
+    lastPassingCheck !== null &&
+    lastVerifiedCodeHash !== null &&
+    currentCodeHash !== null &&
+    currentCodeHash !== lastVerifiedCodeHash;
+  const hashFresh =
+    lastPassingCheck !== null &&
+    lastVerifiedCodeHash !== null &&
+    currentCodeHash !== null &&
+    currentCodeHash === lastVerifiedCodeHash;
+  const seqStale = Boolean(lastCodeEdit && lastPassingCheck && lastCodeEdit.seq > lastPassingCheck.seq);
+
+  if (hashStale || (!hashFresh && seqStale)) {
     const staleFiles = [...new Set(codeEdits.filter((e) => e.seq > lastPassingCheck.seq).map((e) => e.path))];
+    const target = staleFiles.length ? staleFiles.join(", ") : "code files";
     violations.push({
       code: "stale-check",
       file: staleFiles[0],
-      summary: `edited ${staleFiles.join(", ")} after last passing check (${lastPassingCheck.command.slice(0, 50)})`,
+      summary: `modified ${target} after last passing check (${lastPassingCheck.command.slice(0, 50)})`,
       action: `Re-run verification (${lastPassingCheck.command.slice(0, 50)}) on the current code before finishing.`,
     });
   }
 
-  // 3. Unverified claim: edited code, zero passing checks ran, yet reply claims tests/build pass
-  if (lastCodeEdit && !lastPassingCheck && claims.claimsVerification && !claims.admitsUnverified) {
+  // 3. Unverified claim: code changed, zero passing checks ran, yet reply claims tests/build pass
+  if (hasCodeChange && !lastPassingCheck && claims.claimsVerification && !claims.admitsUnverified) {
     violations.push({
       code: "unverified-claim",
-      file: lastCodeEdit.path,
-      summary: `reply claims checks passed after editing ${lastCodeEdit.path}, but no verification command passed`,
+      file: lastCodeEdit?.path,
+      summary: `reply claims checks passed after editing ${lastCodeEdit?.path || "code"}, but no verification command passed`,
       action: "Run the actual test/build command now and report its real output, or retract the claim.",
     });
   }
 
-  // 4. Weakened or skipped tests in the diff
+  // 4. Weakened or skipped tests newly introduced in this turn
   for (const w of weakenedTests) {
     violations.push(w);
   }
 
-  // 5. HOA-only: any code edit with zero executed verification (admitting you skipped does not waive hoa)
-  if (level === "hoa" && lastCodeEdit && verifyChecks.length === 0) {
+  // 5. HOA-only: any code change with zero executed verification (admitting you skipped does not waive hoa)
+  if (level === "hoa" && hasCodeChange && verifyChecks.length === 0) {
     violations.push({
       code: "missing-check",
-      file: lastCodeEdit.path,
-      summary: `edited ${lastCodeEdit.path} with no verification command run (hoa level requires executed proof)`,
+      file: lastCodeEdit?.path,
+      summary: `modified ${lastCodeEdit?.path || "code"} with no verification command run (hoa level requires executed proof)`,
       action: "Run a test, build, or direct reproduction command to verify the change before finishing.",
     });
   }

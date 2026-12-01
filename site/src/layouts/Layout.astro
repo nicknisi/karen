@@ -9,7 +9,8 @@ interface Props {
 
 const { title, description, current = "home" } = Astro.props;
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site ?? "https://karen.nisi.sh").toString();
-const ogImageUrl = new URL("/og.png", Astro.site ?? "https://karen.nisi.sh").toString();
+// Versioned so scrapers with cached unfurls (notably Slack) immediately pick up card redesigns.
+const ogImageUrl = new URL("/og.png?v=3", Astro.site ?? "https://karen.nisi.sh").toString();
 ---
 <!doctype html>
 <html lang="en">
