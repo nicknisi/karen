@@ -1,0 +1,21 @@
+name: karen receipt check
+
+on: [pull_request]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  karen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Karen receipt check
+        uses: ./
+        with:
+          hoa: "true"
+          fail_on_issues: "true"
