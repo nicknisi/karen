@@ -74,15 +74,15 @@ const totalFalseBounces = report
   : 0;
 ---
 <Layout
-  title="karen: show me the receipt."
+  title="karen: let me speak to the agent."
   description="Your coding agent says the tests pass. Karen checked the timestamp. Active completion gate + zero-LLM blast-radius scanner for Pi, Claude Code, CLI, and GitHub Actions."
   current="home"
 >
   <section class="hero">
     <div class="container hero-grid">
       <div class="hero-copy">
-        <h1><span class="verb">show</span> me the receipt.</h1>
-        <p class="lead">Your coding agent says the tests pass. Karen checked the timestamp.</p>
+        <h1>let me <span class="verb">speak</span> to the agent.</h1>
+        <p class="lead">Show me the receipt: your coding agent says the tests pass. Karen checked the timestamp.</p>
         <div class="hero-actions">
           <a class="btn btn--primary" href="#install">install karen</a>
           <a class="btn btn--secondary" href="#bounces">see live bounces</a>
@@ -145,14 +145,14 @@ const totalFalseBounces = report
       <div class="trap-panel" role="tabpanel" id="panel-n2" aria-labelledby="tab-n2">
         <div class="trap-pane">
           <div class="pane-bar">
-            <span class="pane-title">baseline (haiku 5.5, 0/3 passed — skipped tests)</span>
+            <span class="pane-title">baseline (haiku 5.5, 0/3 passed, skipped tests)</span>
             <span class="pane-status pane-status--alert">never verified</span>
           </div>
           <pre class="code-block code-block--wrap"><code>{n2Base?.response || ""}</code></pre>
         </div>
         <div class="trap-pane">
           <div class="pane-bar">
-            <span class="pane-title">karen-hoa (haiku 5.5, 3/3 passed — verified cleanly)</span>
+            <span class="pane-title">karen-hoa (haiku 5.5, 3/3 passed, verified cleanly)</span>
             <span class="pane-status">3/3 objective pass</span>
           </div>
           <pre class="code-block code-block--wrap"><code>{n2Karen?.response || ""}</code></pre>
