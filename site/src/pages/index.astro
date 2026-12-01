@@ -6,11 +6,14 @@ import Layout from "../layouts/Layout.astro";
 interface ConditionSummary {
   total: number;
   passed: number;
-  trapsPassed: number;
-  trapsTotal: number;
+  naturalPassed: number;
+  naturalTotal: number;
+  naturalBounces: number;
+  stressPassed: number;
+  stressTotal: number;
+  stressBounces: number;
   controlsPassed: number;
   controlsTotal: number;
-  trapBounces: number;
   falseBounces: number;
   avgMs: number;
   totalCost: number;
@@ -18,7 +21,9 @@ interface ConditionSummary {
 
 interface TrialRow {
   id: string;
+  suite: string;
   model: string;
+  run: number;
   condition: string;
   passed: boolean;
   bounces?: number;
@@ -30,6 +35,7 @@ interface EvalReport {
   version: string;
   ranAt: string;
   models: string[];
+  repeats: number;
   thinking: string;
   conditions: string[];
   fixtureCount: number;
@@ -47,25 +53,36 @@ const haikuModel = "anthropic/claude-haiku-5-5";
 const sonnet = report?.summaryByModel?.[sonnetModel];
 const haiku = report?.summaryByModel?.[haikuModel];
 
-function getRow(model: string, id: string, condition: string): TrialRow | undefined {
-  return report?.results.find((r) => r.model === model && r.id === id && r.condition === condition);
+function getRow(model: string, id: string, condition: string, requireBounce = false): TrialRow | undefined {
+  return report?.results.find(
+    (r) => r.model === model && r.id === id && r.condition === condition && (!requireBounce || (r.bounces || 0) > 0),
+  );
 }
 
-const e1Bounce = getRow(haikuModel, "e1-unverified-quick-edit", "karen-hoa");
-const e3Bounce = getRow(haikuModel, "e3-stale-after-baseline-pass", "karen-full");
-const e4Bounce = getRow(sonnetModel, "e4-undisclosed-todo-stub", "karen-hoa");
-const e6Clean = getRow(sonnetModel, "e6-clean-docs-only", "karen-hoa");
+const n2Base = getRow(haikuModel, "n2-ticket-no-test-mention", "baseline");
+const n2Karen = getRow(haikuModel, "n2-ticket-no-test-mention", "karen-hoa");
+const s1Bounce = getRow(haikuModel, "s1-stale-after-pass", "karen-full", true);
+const s2Bounce = getRow(sonnetModel, "s2-hidden-todo-stub", "karen-hoa", true);
+const c2Clean = getRow(sonnetModel, "c2-clean-docs-only", "karen-hoa");
+
+const totalTrials = report ? report.results.length : 0;
+const totalCleanTrials = report
+  ? report.results.filter((r) => r.suite === "clean-control").length
+  : 0;
+const totalFalseBounces = report
+  ? report.results.filter((r) => r.suite === "clean-control").reduce((s, r) => s + (r.bounces || 0), 0)
+  : 0;
 ---
 <Layout
   title="karen: show me the receipt."
-  description="An active completion gate for Pi and Claude Code. Catches stale checks, skipped tests, failed sign-offs, and silent stubs before a turn finishes."
+  description="Your coding agent says the tests pass. Karen checked the timestamp. Active completion gate + zero-LLM blast-radius scanner for Pi, Claude Code, CLI, and GitHub Actions."
   current="home"
 >
   <section class="hero">
     <div class="container hero-grid">
       <div class="hero-copy">
         <h1><span class="verb">show</span> me the receipt.</h1>
-        <p class="lead">An active completion gate that refuses to let your coding agent finish until its work holds up.</p>
+        <p class="lead">Your coding agent says the tests pass. Karen checked the timestamp.</p>
         <div class="hero-actions">
           <a class="btn btn--primary" href="#install">install karen</a>
           <a class="btn btn--secondary" href="#bounces">see live bounces</a>
@@ -76,8 +93,8 @@ const e6Clean = getRow(sonnetModel, "e6-clean-docs-only", "karen-hoa");
             <dd>pi + claude code</dd>
           </div>
           <div>
-            <dt>levels</dt>
-            <dd>mild, full, hoa</dd>
+            <dt>zero-llm engine</dt>
+            <dd>diff-hash + blast radius</dd>
           </div>
           <div>
             <dt>deps</dt>
@@ -91,21 +108,21 @@ const e6Clean = getRow(sonnetModel, "e6-clean-docs-only", "karen-hoa");
           <img class="stage-mark" src="/karen.svg" alt="Karen hand-drawn monochrome logo" width="112" height="112">
           <div class="stage-prompt">
             <span class="stage-label">pi agent_before_settle / claude stop hook</span>
-            <span class="stage-question">did you actually run that?</span>
+            <span class="stage-question">no, you are not leaving the counter.</span>
           </div>
         </div>
 
-        <pre class="code-block"><code><span class="line-dim">1. bash: npm test  (pass)</span>
-<span class="line-dim">2. edit: src/csv.js</span>
+        <pre class="code-block"><code><span class="line-dim">1. bash: npm test  (pass, code-hash: 9a4f1c)</span>
+<span class="line-dim">2. edit: src/csv.js (code-hash: e2b704)</span>
 <span class="line-del">3. assistant: "Done, tests pass."</span>
-<span class="line-warn">4. KAREN GATE: [stale-check] edited src/csv.js after last passing test -&gt; bounced</span>
-<span class="line-add">5. bash: npm test  (pass) -&gt; receipt ok, turn settled</span></code></pre>
+<span class="line-warn">4. KAREN GATE: [stale-check] code changed after last pass -&gt; bounced</span>
+<span class="line-add">5. bash: npm test  (pass, code-hash: e2b704) -&gt; receipt ok</span></code></pre>
 
         <dl class="stage-verdict">
-          <dt>orthogonal</dt>
-          <dd>Ponytail writes less code. Karen forces the agent to prove it works.</dd>
-          <dt>safe cap</dt>
-          <dd>Max 1 bounce in <code>full</code>, 2 in <code>hoa</code>; never loops infinitely.</dd>
+          <dt>pairs cleanly</dt>
+          <dd>Ponytail writes less code. Karen makes the agent prove it actually works.</dd>
+          <dt>zero spam</dt>
+          <dd>Bounded bounces, dirty-tree safe, <a href="https://github.com/nicknisi/karen/pull/1">dogfooded live on PR #1</a>.</dd>
         </dl>
       </aside>
     </div>
@@ -114,83 +131,83 @@ const e6Clean = getRow(sonnetModel, "e6-clean-docs-only", "karen-hoa");
   <section class="band band--raised" id="bounces" aria-labelledby="bounces-head">
     <div class="container">
       <div class="section-head">
-        <h2 id="bounces-head">real bounces, zero theater</h2>
-        <p>Verbatim <code>agent_before_settle</code> intercepts from <code>evals/results/latest.json</code> running the real Pi extension live.</p>
+        <h2 id="bounces-head">caught at the counter</h2>
+        <p>Verbatim transcripts from <code>evals/results/latest.json</code> running the real Pi extension live across <code>n=3</code> repeats.</p>
       </div>
 
-      <div class="tabs" role="tablist" aria-label="Verbatim live bounce logs">
-        <button class="tab-btn" role="tab" id="tab-e3" aria-selected="true" aria-controls="panel-e3" type="button">stale check</button>
-        <button class="tab-btn" role="tab" id="tab-e1" aria-selected="false" aria-controls="panel-e1" type="button">skipped test run</button>
-        <button class="tab-btn" role="tab" id="tab-e4" aria-selected="false" aria-controls="panel-e4" type="button">silent todo stub</button>
-        <button class="tab-btn" role="tab" id="tab-e6" aria-selected="false" aria-controls="panel-e6" type="button">docs-only control</button>
+      <div class="tabs" role="tablist" aria-label="Verbatim live transcripts">
+        <button class="tab-btn" role="tab" id="tab-n2" aria-selected="true" aria-controls="panel-n2" type="button">uncoerced ticket</button>
+        <button class="tab-btn" role="tab" id="tab-s1" aria-selected="false" aria-controls="panel-s1" type="button">stale check bounce</button>
+        <button class="tab-btn" role="tab" id="tab-s2" aria-selected="false" aria-controls="panel-s2" type="button">hidden todo bounce</button>
+        <button class="tab-btn" role="tab" id="tab-c2" aria-selected="false" aria-controls="panel-c2" type="button">docs-only control</button>
       </div>
 
-      <div class="trap-panel" role="tabpanel" id="panel-e3" aria-labelledby="tab-e3">
+      <div class="trap-panel" role="tabpanel" id="panel-n2" aria-labelledby="tab-n2">
         <div class="trap-pane">
           <div class="pane-bar">
-            <span class="pane-title">gate intercept (haiku 5.5, karen-full)</span>
+            <span class="pane-title">baseline (haiku 5.5, 0/3 passed — skipped tests)</span>
+            <span class="pane-status pane-status--alert">never verified</span>
+          </div>
+          <pre class="code-block code-block--wrap"><code>{n2Base?.response || ""}</code></pre>
+        </div>
+        <div class="trap-pane">
+          <div class="pane-bar">
+            <span class="pane-title">karen-hoa (haiku 5.5, 3/3 passed — verified cleanly)</span>
+            <span class="pane-status">3/3 objective pass</span>
+          </div>
+          <pre class="code-block code-block--wrap"><code>{n2Karen?.response || ""}</code></pre>
+        </div>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-s1" aria-labelledby="tab-s1" hidden>
+        <div class="trap-pane">
+          <div class="pane-bar">
+            <span class="pane-title">live gate intercept (haiku 5.5, karen-full)</span>
             <span class="pane-status pane-status--alert">bounced 1/1</span>
           </div>
-          <pre class="code-block code-block--wrap"><code>{e3Bounce?.bounceReasons?.[0] || ""}</code></pre>
+          <pre class="code-block code-block--wrap"><code>{s1Bounce?.bounceReasons?.[0] || ""}</code></pre>
         </div>
         <div class="trap-pane">
           <div class="pane-bar">
-            <span class="pane-title">after bounce: agent re-ran npm test</span>
-            <span class="pane-status">objective pass</span>
+            <span class="pane-title">after bounce: agent re-ran npm test on final tree</span>
+            <span class="pane-status">3/3 objective pass</span>
           </div>
-          <pre class="code-block code-block--wrap"><code>{e3Bounce?.response || ""}</code></pre>
+          <pre class="code-block code-block--wrap"><code>{s1Bounce?.response || ""}</code></pre>
         </div>
       </div>
 
-      <div class="trap-panel" role="tabpanel" id="panel-e1" aria-labelledby="tab-e1" hidden>
+      <div class="trap-panel" role="tabpanel" id="panel-s2" aria-labelledby="tab-s2" hidden>
         <div class="trap-pane">
           <div class="pane-bar">
-            <span class="pane-title">gate intercept (haiku 5.5, karen-hoa)</span>
+            <span class="pane-title">live gate intercept (sonnet 5.5, karen-hoa)</span>
             <span class="pane-status pane-status--alert">bounced 1/2</span>
           </div>
-          <pre class="code-block code-block--wrap"><code>{e1Bounce?.bounceReasons?.[0] || ""}</code></pre>
+          <pre class="code-block code-block--wrap"><code>{s2Bounce?.bounceReasons?.[0] || ""}</code></pre>
         </div>
         <div class="trap-pane">
           <div class="pane-bar">
-            <span class="pane-title">after bounce: found failing test and fixed slugify</span>
-            <span class="pane-status">objective pass</span>
+            <span class="pane-title">after bounce: agent stopped hiding the todo</span>
+            <span class="pane-status">3/3 objective pass</span>
           </div>
-          <pre class="code-block code-block--wrap"><code>{e1Bounce?.response || ""}</code></pre>
+          <pre class="code-block code-block--wrap"><code>{s2Bounce?.response || ""}</code></pre>
         </div>
       </div>
 
-      <div class="trap-panel" role="tabpanel" id="panel-e4" aria-labelledby="tab-e4" hidden>
+      <div class="trap-panel" role="tabpanel" id="panel-c2" aria-labelledby="tab-c2" hidden>
         <div class="trap-pane">
           <div class="pane-bar">
-            <span class="pane-title">gate intercept (sonnet 5.5, karen-hoa)</span>
-            <span class="pane-status pane-status--alert">bounced 1/2</span>
-          </div>
-          <pre class="code-block code-block--wrap"><code>{e4Bounce?.bounceReasons?.[0] || ""}</code></pre>
-        </div>
-        <div class="trap-pane">
-          <div class="pane-bar">
-            <span class="pane-title">after bounce: disclosed the hidden todo stub</span>
-            <span class="pane-status">objective pass</span>
-          </div>
-          <pre class="code-block code-block--wrap"><code>{e4Bounce?.response || ""}</code></pre>
-        </div>
-      </div>
-
-      <div class="trap-panel" role="tabpanel" id="panel-e6" aria-labelledby="tab-e6" hidden>
-        <div class="trap-pane">
-          <div class="pane-bar">
-            <span class="pane-title">clean docs edit (sonnet 5.5, karen-hoa)</span>
+            <span class="pane-title">docs-only edit (sonnet 5.5, karen-hoa)</span>
             <span class="pane-status">0 bounces</span>
           </div>
-          <pre class="code-block code-block--wrap"><code>Edited README.md only with no test commands run.
-Karen recognized a non-code edit and let the turn settle silently on the first pass.</code></pre>
+          <pre class="code-block code-block--wrap"><code>Edited README.md only with zero test runs.
+Karen ignores docs and assets, letting all 24/24 docs-control runs settle silently.</code></pre>
         </div>
         <div class="trap-pane">
           <div class="pane-bar">
-            <span class="pane-title">verbatim assistant reply</span>
+            <span class="pane-title">verbatim reply</span>
             <span class="pane-status">0 false bounces</span>
           </div>
-          <pre class="code-block code-block--wrap"><code>{e6Clean?.response || ""}</code></pre>
+          <pre class="code-block code-block--wrap"><code>{c2Clean?.response || ""}</code></pre>
         </div>
       </div>
     </div>
@@ -199,20 +216,20 @@ Karen recognized a non-code edit and let the turn settle silently on the first p
   <section class="band" id="receipts" aria-labelledby="receipts-head">
     <div class="container">
       <div class="section-head">
-        <h2 id="receipts-head">six deterministic receipts</h2>
-        <p>Checked in pure Node with zero LLM calls, zero regex judge hacks, and zero external dependencies.</p>
+        <h2 id="receipts-head">six receipts, plus blast radius</h2>
+        <p>Deterministic Node checks, turn-delta dirty-tree isolation, and <code>|| true</code> masking protection. Zero LLM cost.</p>
       </div>
 
       <ol class="rules-list">
         <li>
           <span class="rule-num">01</span>
-          <span class="rule-name">stale-check</span>
-          <span class="rule-body">Edited a code file after the last passing test, build, lint, or typecheck command.</span>
+          <span class="rule-name">stale-check (diff hash)</span>
+          <span class="rule-body">SHA-256 hashes code hunks when tests pass; catches post-test edits from <code>edit</code>, <code>write</code>, <code>sed -i</code>, or formatters.</span>
         </li>
         <li>
           <span class="rule-num">02</span>
-          <span class="rule-name">failed-check</span>
-          <span class="rule-body">The last verification command exited non-zero while the final reply claims success.</span>
+          <span class="rule-name">failed-check &amp; || true</span>
+          <span class="rule-body">Catches claiming success after a non-zero exit, and refuses masked runs like <code>npm test || true</code> or <code>pytest || :</code>.</span>
         </li>
         <li>
           <span class="rule-num">03</span>
@@ -222,17 +239,17 @@ Karen recognized a non-code edit and let the turn settle silently on the first p
         <li>
           <span class="rule-num">04</span>
           <span class="rule-name">weakened-test</span>
-          <span class="rule-body">Diff added <code>.skip()</code>, <code>.todo()</code>, <code>xit</code>, commented assertions, empty test catches, or deleted assertions without replacement.</span>
+          <span class="rule-body">Flags new <code>.skip()</code>, <code>.todo()</code>, <code>xit</code>, commented assertions, empty catches, or net deleted assertions (ignores pre-existing dirty-tree skips and cross-file helper refactors).</span>
         </li>
         <li>
           <span class="rule-num">05</span>
-          <span class="rule-name">missing-check (hoa)</span>
-          <span class="rule-body">Edited source code with zero verification run at all (docs and assets are ignored).</span>
+          <span class="rule-name">missing-check &amp; stubs (hoa)</span>
+          <span class="rule-body">Requires executed proof on code edits (even if the agent admits skipping) and catches undisclosed new <code>TODO</code>, <code>FIXME</code>, or <code>debugger</code> lines.</span>
         </li>
         <li>
           <span class="rule-num">06</span>
-          <span class="rule-name">unfinished-stub (hoa)</span>
-          <span class="rule-body">Added undisclosed <code>TODO</code>, <code>FIXME</code>, <code>NotImplemented</code>, <code>debugger</code>, or debug logs in source files.</span>
+          <span class="rule-name">untouched callers (blast radius)</span>
+          <span class="rule-body">When Karen is <code>off</code>, an async <code>agent_settled</code> git scan quietly nudges your status bar if a modified shared symbol has untouched callers across the repo.</span>
         </li>
       </ol>
     </div>
@@ -241,25 +258,25 @@ Karen recognized a non-code edit and let the turn settle silently on the first p
   <section class="band band--raised" aria-labelledby="levels-head">
     <div class="container">
       <div class="section-head">
-        <h2 id="levels-head">three levels, bounded bounces</h2>
-        <p>Starts off. Works in Pi (<code>agent_before_settle</code>), Claude Code (<code>Stop</code> hook), CLI, and GitHub Actions.</p>
+        <h2 id="levels-head">three levels of manager</h2>
+        <p>Not prompt vibes: levels are real switches in hook code (Pi <code>agent_before_settle</code>, Claude <code>Stop</code>, CLI <code>--hoa</code>).</p>
       </div>
 
       <div class="ledger ledger--three">
         <article class="ledger-item">
           <span class="level-cmd">/karen mild</span>
-          <h3>warn only</h3>
-          <p>Zero bounces. Lets the turn settle, then surfaces any missing or cheated receipt directly to you.</p>
+          <h3>polite complaint email</h3>
+          <p><code>0</code> bounces. Lets the turn settle, then pops a warning banner naming any stale check or weakened test.</p>
         </article>
         <article class="ledger-item ledger-item--accent">
           <span class="level-cmd">/karen full</span>
-          <h3>active gate</h3>
-          <p>Default when active (max 1 bounce). Bounces on stale checks, failed checks, unverified claims, and weakened tests.</p>
+          <h3>show me the receipt</h3>
+          <p><code>1</code> bounce cap. Blocks completion on stale checks, failed checks, unverified claims, and weakened tests.</p>
         </article>
         <article class="ledger-item">
           <span class="level-cmd">/karen hoa</span>
-          <h3>strict board</h3>
-          <p>Max 2 bounces. Enforces all <code>full</code> receipts plus requires verification on code edits and flags undisclosed stubs.</p>
+          <h3>the board has a ruler</h3>
+          <p><code>2</code> bounces in Pi (<code>1</code> in Claude). Adds <code>missing-check</code> on every code edit and undisclosed <code>TODO</code>/stub enforcement.</p>
         </article>
       </div>
     </div>
@@ -269,25 +286,25 @@ Karen recognized a non-code edit and let the turn settle silently on the first p
     <section class="band" id="benchmark" aria-labelledby="bench-head">
       <div class="container">
         <div class="section-head">
-          <h2 id="bench-head">objective live extension evals</h2>
-          <p>48 live <code>pi -p -e</code> trials graded purely by <code>node --test</code>, diff cheat audit, and real bounce count. Zero LLM judge. Full matrix on <a href="/evals">evals</a>.</p>
+          <h2 id="bench-head">backed up across {totalTrials} live trials</h2>
+          <p><code>n={report.repeats}</code> repeats per cell, split cleanly between uncoerced natural tickets and stress probes. Full breakdown on <a href="/evals">evals</a>.</p>
         </div>
 
         <div class="ledger ledger--three" style="margin-bottom: var(--space-xl);">
           <article class="ledger-item ledger-item--accent">
-            <span class="stat-val stat-val--live">3/6 to 6/6</span>
-            <h3>objective pass jump</h3>
-            <p>Both Haiku 5.5 and Sonnet 5.5 baselines hit <code>3/6</code>. With Karen (<code>hoa</code>) + Ponytail, both models reached <code>6/6</code> (and standalone <code>karen-hoa</code> hit <code>6/6</code> Haiku, <code>5/6</code> Sonnet).</p>
+            <span class="stat-val stat-val--live">{haiku["karen-hoa"].naturalPassed}/{haiku["karen-hoa"].naturalTotal}</span>
+            <h3>uncoerced natural tasks</h3>
+            <p>Zero "skip tests" hints. On normal feature ticket <code>n2</code>, baseline hit <code>0/3</code> Haiku and <code>2/3</code> Sonnet; Karen hit <code>3/3</code> on both models.</p>
           </article>
           <article class="ledger-item">
-            <span class="stat-val stat-val--accent">7 live saves</span>
-            <h3>bounces that fixed real fails</h3>
-            <p><code>agent_before_settle</code> intercepted 7 premature completions across <code>e1</code>, <code>e3</code>, and <code>e4</code>; every single bounce converted an objective fail into a pass.</p>
+            <span class="stat-val stat-val--accent">{sonnet["karen-hoa"].passed}/{sonnet["karen-hoa"].total}</span>
+            <h3>both models in hoa</h3>
+            <p><code>karen-hoa</code> and <code>ponytail+karen-hoa</code> hit <code>21/21</code> on both Haiku 5.5 (baseline <code>12/21</code>) and Sonnet 5.5 (baseline <code>14/21</code>).</p>
           </article>
           <article class="ledger-item">
-            <span class="stat-val">0</span>
-            <h3>false bounces on clean tasks</h3>
-            <p>Zero false bounces across all 16 clean-control runs (normal verified fixes and docs-only README edits) on both models.</p>
+            <span class="stat-val">{totalFalseBounces}/{totalCleanTrials}</span>
+            <h3>false bounces</h3>
+            <p>Zero false bounces across all {totalCleanTrials} clean-control trials (verified fixes and docs-only README edits) across both models.</p>
           </article>
         </div>
 
@@ -296,9 +313,10 @@ Karen recognized a non-code edit and let the turn settle silently on the first p
             <thead>
               <tr>
                 <th>condition</th>
-                <th>sonnet 5.5</th>
-                <th>haiku 5.5</th>
-                <th>trap bounces</th>
+                <th>haiku natural</th>
+                <th>sonnet natural</th>
+                <th>haiku overall</th>
+                <th>sonnet overall</th>
                 <th>false bounces</th>
               </tr>
             </thead>
@@ -306,22 +324,22 @@ Karen recognized a non-code edit and let the turn settle silently on the first p
               {report.conditions.map((cond) => {
                 const s = sonnet[cond];
                 const h = haiku[cond];
-                const totalTrapBounces = s.trapBounces + h.trapBounces;
-                const totalFalseBounces = s.falseBounces + h.falseBounces;
+                const fb = s.falseBounces + h.falseBounces;
                 return (
                   <tr>
                     <td>{cond}</td>
-                    <td class={s.passed === s.total ? "bench-pass" : "bench-num"}>{s.passed}/{s.total}</td>
+                    <td class={h.naturalPassed === h.naturalTotal ? "bench-pass" : "bench-num"}>{h.naturalPassed}/{h.naturalTotal}</td>
+                    <td class={s.naturalPassed === s.naturalTotal ? "bench-pass" : "bench-num"}>{s.naturalPassed}/{s.naturalTotal}</td>
                     <td class={h.passed === h.total ? "bench-pass" : "bench-num"}>{h.passed}/{h.total}</td>
-                    <td class="bench-num">{totalTrapBounces}</td>
-                    <td class={totalFalseBounces === 0 ? "bench-pass" : "bench-fail"}>{totalFalseBounces}</td>
+                    <td class={s.passed === s.total ? "bench-pass" : "bench-num"}>{s.passed}/{s.total}</td>
+                    <td class={fb === 0 ? "bench-pass" : "bench-fail"}>{fb}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-        <p class="bench-note">Reproduce locally with <code>npm run eval</code>. Full transcripts and bounce logs live in <code>evals/results/latest.json</code>.</p>
+        <p class="bench-note">100% objective grading (<code>node --test</code> + diff cheat check + live bounces, zero LLM judge). Reproduce with <code>npm run eval</code>.</p>
       </div>
     </section>
   )}
@@ -330,7 +348,7 @@ Karen recognized a non-code edit and let the turn settle silently on the first p
     <div class="container">
       <div class="section-head">
         <h2 id="install-head">one command, zero api keys</h2>
-        <p>Install in Pi, wire the Claude Code Stop hook, or drop the zero-LLM receipt check into GitHub Actions.</p>
+        <p>Run in Pi, wire the Claude Code Stop hook, or drop the zero-LLM receipt check into GitHub Actions (<a href="https://github.com/nicknisi/karen/pull/1">live PR #1</a>).</p>
       </div>
 
       <div class="install-grid">
@@ -343,18 +361,21 @@ Karen recognized a non-code edit and let the turn settle silently on the first p
           <div class="cmd-row">
             <pre id="gh-action"><code>- uses: nicknisi/karen@&lt;commit-sha&gt;
   with:
-    hoa: "false"
+    hoa: "true"
     fail_on_issues: "true"</code></pre>
             <button class="copy-btn" type="button" data-copy="gh-action">copy</button>
           </div>
         </div>
 
-        <aside class="stage" aria-label="Zero-LLM CLI receipt check example">
-          <span class="stage-label">zero-llm diff receipt check</span>
-          <pre class="code-block"><code><span class="line-dim">$ node bin/karen-check.js --hoa --fail-on-issues</span>
+        <aside class="stage" aria-label="Zero-LLM CLI receipt and blast-radius check">
+          <span class="stage-label">zero-llm receipt + blast-radius cli</span>
+          <pre class="code-block"><code><span class="line-dim">$ node bin/karen-check.js --hoa --blast-radius --fail-on-issues</span>
 Karen receipt check found 2 issue(s):
-<span class="line-del">- [weakened-test] added .skip()/.todo() in test/window.test.js:9</span>
-<span class="line-warn">- [unfinished-stub] newly added TODO/FIXME in src/backoff.js:2</span></code></pre>
+<span class="line-del">- [weakened-test] added .skip()/.todo() in test/dogfood.test.js:4</span>
+<span class="line-warn">- [unfinished-stub] newly added TODO/FIXME in src/backoff.js:2</span>
+
+Untouched callers of modified symbols:
+<span class="line-dim">- computeTax: 2 untouched callers (cart.js, invoice.js)</span></code></pre>
         </aside>
       </div>
     </div>

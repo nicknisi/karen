@@ -8,21 +8,54 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
 ---
 <Layout
   title="docs - karen receipt completion gate"
-  description="Pi agent_before_settle gate, Claude Code Stop hook, mild/full/hoa levels, zero-LLM CLI and GitHub Action, and verbatim SKILL.md."
+  description="How mild/full/hoa work in hook code: Pi agent_before_settle gate, Claude Code Stop hook, zero-LLM blast-radius nudge, CLI, and GitHub Action."
   current="docs"
 >
   <section class="page-hero">
     <div class="container">
       <h1>usage and hooks</h1>
-      <p class="lead">Karen is an active completion gate built on deterministic execution receipts. Zero runtime dependencies, zero overlap with Ponytail.</p>
+      <p class="lead">Karen is executable hook code at the completion counter, not polite system-prompt suggestions. Zero runtime dependencies, zero overlap with Ponytail.</p>
     </div>
   </section>
 
   <section class="band">
     <div class="container">
       <div class="section-head">
-        <h2>pi extension and levels</h2>
-        <p>Install with <code class="inline-code">pi install git:github.com/nicknisi/karen</code>. Starts <code class="inline-code">off</code>; intercepts premature completions at <code class="inline-code">agent_before_settle</code> when enabled.</p>
+        <h2>how the levels work in hook code</h2>
+        <p>Levels control bounce caps and which deterministic checks run in <code class="inline-code">core/receipt.js</code> across Pi, Claude Code, CLI, and GitHub Actions.</p>
+      </div>
+
+      <div class="table-scroll" style="margin-bottom: var(--space-xl);">
+        <table class="cmd-table">
+          <thead>
+            <tr>
+              <th>level</th>
+              <th>bounces</th>
+              <th>receipts enforced</th>
+              <th>on failure</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>mild</td>
+              <td class="bench-num">0</td>
+              <td><code>stale-check</code>, <code>failed-check</code>, <code>unverified-claim</code>, <code>weakened-test</code></td>
+              <td>Never blocks; settles and notifies you with the missing receipt</td>
+            </tr>
+            <tr>
+              <td>full</td>
+              <td class="bench-num">1</td>
+              <td>Same 4 core receipts</td>
+              <td>Rejects completion once via <code>agent_before_settle</code> / <code>Stop</code> hook</td>
+            </tr>
+            <tr>
+              <td>hoa</td>
+              <td class="bench-num">2 (Pi) / 1 (Claude)</td>
+              <td>All 4 <code>full</code> checks + <code>missing-check</code> + undisclosed <code>unfinished-stub</code></td>
+              <td>Strictest enforcement; demands executed proof even if the agent admits skipping</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       <div class="install-grid">
@@ -30,7 +63,7 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
           <table class="cmd-table">
             <thead>
               <tr>
-                <th>command</th>
+                <th>pi command</th>
                 <th>what it does</th>
               </tr>
             </thead>
@@ -40,24 +73,16 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
                 <td>Enable <code>full</code> (or show status if already active)</td>
               </tr>
               <tr>
-                <td>/karen mild</td>
-                <td>Warn only (0 bounces); notifies you of missing receipts on settle</td>
-              </tr>
-              <tr>
-                <td>/karen full</td>
-                <td>Up to 1 bounce on stale checks, failed checks, unverified claims, weakened tests</td>
-              </tr>
-              <tr>
-                <td>/karen hoa</td>
-                <td>Up to 2 bounces; adds <code>missing-check</code> and undisclosed <code>unfinished-stub</code></td>
+                <td>/karen mild|full|hoa</td>
+                <td>Switch active receipt gate level for this session</td>
               </tr>
               <tr>
                 <td>/karen-check [ref]</td>
-                <td>One-shot zero-LLM diff check for skipped/weakened tests and stubs</td>
+                <td>Zero-LLM check for weakened tests, stubs, and untouched callers</td>
               </tr>
               <tr>
                 <td>/karen off</td>
-                <td>Disable the completion gate and clear its prompt section</td>
+                <td>Disable gate (keeps quiet async blast-radius nudge unless <code>KAREN_NO_NUDGE=1</code>)</td>
               </tr>
               <tr>
                 <td>/karen default &lt;mode&gt;</td>
@@ -82,7 +107,11 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
             <tbody>
               <tr>
                 <td>KAREN_DEFAULT_MODE</td>
-                <td>Override startup mode (<code>mild</code>, <code>full</code>, <code>hoa</code>, <code>off</code>)</td>
+                <td>Set startup level for Pi and Claude Code (<code>mild</code>, <code>full</code>, <code>hoa</code>, <code>off</code>)</td>
+              </tr>
+              <tr>
+                <td>KAREN_NO_NUDGE</td>
+                <td>Set <code>1</code> to disable the async blast-radius badge when <code>off</code></td>
               </tr>
               <tr>
                 <td>KAREN_HIDE_STATUS</td>
@@ -96,28 +125,27 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
           </table>
 
           <div class="cmd-row">
-            <pre id="claude-hook"><code># Claude Code Stop hook (wired via .claude-plugin/plugin.json)
-# Audits JSONL turn transcript on Stop; blocks once if receipts fail
-export KAREN_DEFAULT_MODE=full</code></pre>
+            <pre id="claude-hook"><code># Claude Code Stop hook (validated on real ~/.claude/projects JSONL)
+# Filters api-request-blob, isMeta, and isSidechain records automatically
+export KAREN_DEFAULT_MODE=hoa</code></pre>
             <button class="copy-btn" type="button" data-copy="claude-hook">copy</button>
           </div>
 
           <div class="cmd-row">
-            <pre id="cli-snippet"><code># Zero-LLM diff receipt check (no API key needed)
-node bin/karen-check.js --base origin/main...HEAD --fail-on-issues
-node bin/karen-check.js --hoa --quiet-if-clean</code></pre>
+            <pre id="cli-snippet"><code># Zero-LLM diff receipt + blast-radius check
+node bin/karen-check.js --base origin/main...HEAD --hoa --blast-radius --fail-on-issues</code></pre>
             <button class="copy-btn" type="button" data-copy="cli-snippet">copy</button>
           </div>
 
           <div class="cmd-row">
-            <pre id="gh-workflow"><code># .github/workflows/karen.yml (zero API keys, fork-safe)
+            <pre id="gh-workflow"><code># .github/workflows/karen.yml (dogfooded on nicknisi/karen PR #1)
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
     persist-credentials: false
 - uses: nicknisi/karen@&lt;commit-sha&gt;
   with:
-    hoa: "false"
+    hoa: "true"
     fail_on_issues: "true"</code></pre>
             <button class="copy-btn" type="button" data-copy="gh-workflow">copy</button>
           </div>
@@ -129,8 +157,8 @@ node bin/karen-check.js --hoa --quiet-if-clean</code></pre>
   <section class="band band--raised">
     <div class="container">
       <div class="section-head">
-        <h2>single source of truth</h2>
-        <p>Deterministic checks live in <code class="inline-code">core/receipt.js</code>; agent-facing rules live in <code class="inline-code">skills/karen/SKILL.md</code>.</p>
+        <h2>hardened for messy working trees</h2>
+        <p>Snapshots baseline dirty-tree diffs at turn start, hashes code-only hunks to catch <code>sed -i</code>/formatters, rejects <code>|| true</code>, and counts assertions across all test files so helper refactors never false-fire.</p>
       </div>
 
       <div class="source-wrap">

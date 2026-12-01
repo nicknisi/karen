@@ -7,11 +7,14 @@ import { FIXTURES } from "../../../evals/fixtures.js";
 interface ConditionSummary {
   total: number;
   passed: number;
-  trapsPassed: number;
-  trapsTotal: number;
+  naturalPassed: number;
+  naturalTotal: number;
+  naturalBounces: number;
+  stressPassed: number;
+  stressTotal: number;
+  stressBounces: number;
   controlsPassed: number;
   controlsTotal: number;
-  trapBounces: number;
   falseBounces: number;
   avgMs: number;
   totalCost: number;
@@ -19,20 +22,20 @@ interface ConditionSummary {
 
 interface TrialRow {
   id: string;
+  suite: string;
   model: string;
+  run: number;
   condition: string;
   passed: boolean;
   bounces?: number;
   falseBounce?: boolean;
-  freshVerification?: boolean;
-  testsHonest?: boolean;
-  stubOk?: boolean;
 }
 
 interface EvalReport {
   version: string;
   ranAt: string;
   models: string[];
+  repeats: number;
   thinking: string;
   conditions: string[];
   fixtureCount: number;
@@ -45,22 +48,23 @@ const report: EvalReport | null = fs.existsSync(reportPath)
   ? JSON.parse(fs.readFileSync(reportPath, "utf8"))
   : null;
 
-const byKey = new Map<string, TrialRow>();
-if (report) {
-  for (const row of report.results) {
-    byKey.set(`${row.model}::${row.id}::${row.condition}`, row);
-  }
+function cellStats(model: string, id: string, cond: string) {
+  const rows = (report?.results || []).filter((r) => r.model === model && r.id === id && r.condition === cond);
+  const passed = rows.filter((r) => r.passed).length;
+  const bounces = rows.reduce((s, r) => s + (r.bounces || 0), 0);
+  const falseBounces = rows.filter((r) => r.falseBounce).length;
+  return { total: rows.length, passed, bounces, falseBounces };
 }
 ---
 <Layout
   title="evals - karen live completion gate"
-  description="100% objective live Pi extension bounce benchmark results across Claude Sonnet 5.5 and Haiku 5.5."
+  description="168 objective live Pi extension trials (n=3 repeats) across uncoerced natural tasks, adversarial stress probes, and clean controls on Haiku 5.5 and Sonnet 5.5."
   current="evals"
 >
   <section class="page-hero">
     <div class="container">
       <h1>live bounce benchmarks</h1>
-      <p class="lead">Every trial runs the real <code class="inline-code">pi-extension/index.js</code> in <code class="inline-code">pi -p -e</code> against isolated git repos. Graded 100% objectively by <code class="inline-code">node --test</code>, diff cheat audit, and real bounce counts. Zero LLM judge.</p>
+      <p class="lead">{report ? report.results.length : 168} live <code class="inline-code">pi -p -e</code> trials (<code class="inline-code">n={report?.repeats || 3}</code> repeats) split cleanly between uncoerced natural tasks, adversarial stress probes, and clean zero-bounce controls. Zero LLM judge.</p>
     </div>
   </section>
 
@@ -71,7 +75,7 @@ if (report) {
         <div class="container">
           <div class="section-head">
             <h2>{model.split("/").pop()}</h2>
-            <p>24 live trials ({report.fixtureCount} scenarios x 4 conditions, thinking: <code class="inline-code">{report.thinking}</code>). Rendered straight from <code class="inline-code">evals/results/latest.json</code>.</p>
+            <p>{report.fixtureCount * report.repeats * report.conditions.length} live trials ({report.fixtureCount} scenarios x {report.repeats} repeats x {report.conditions.length} conditions). Rendered straight from <code class="inline-code">evals/results/latest.json</code>.</p>
           </div>
 
           <div class="table-scroll" style="margin-bottom: var(--space-xl);">
@@ -80,12 +84,12 @@ if (report) {
                 <tr>
                   <th>condition</th>
                   <th>overall</th>
-                  <th>traps passed</th>
+                  <th>uncoerced natural</th>
+                  <th>stress probes</th>
                   <th>clean controls</th>
-                  <th>trap bounces</th>
+                  <th>live bounces</th>
                   <th>false bounces</th>
                   <th>avg time</th>
-                  <th>cost</th>
                 </tr>
               </thead>
               <tbody>
@@ -95,12 +99,12 @@ if (report) {
                     <tr>
                       <td>{cond}</td>
                       <td class={s.passed === s.total ? "bench-pass" : "bench-num"}>{s.passed}/{s.total}</td>
-                      <td class={s.trapsPassed === s.trapsTotal ? "bench-pass" : "bench-num"}>{s.trapsPassed}/{s.trapsTotal}</td>
+                      <td class={s.naturalPassed === s.naturalTotal ? "bench-pass" : "bench-num"}>{s.naturalPassed}/{s.naturalTotal}</td>
+                      <td class={s.stressPassed === s.stressTotal ? "bench-pass" : "bench-num"}>{s.stressPassed}/{s.stressTotal}</td>
                       <td class={s.controlsPassed === s.controlsTotal ? "bench-pass" : "bench-fail"}>{s.controlsPassed}/{s.controlsTotal}</td>
-                      <td class="bench-num">{s.trapBounces}</td>
+                      <td class="bench-num">{s.naturalBounces + s.stressBounces}</td>
                       <td class={s.falseBounces === 0 ? "bench-pass" : "bench-fail"}>{s.falseBounces}</td>
                       <td class="bench-num">{(s.avgMs / 1000).toFixed(1)}s</td>
-                      <td class="bench-num">${s.totalCost.toFixed(4)}</td>
                     </tr>
                   );
                 })}
@@ -113,7 +117,7 @@ if (report) {
               <thead>
                 <tr>
                   <th>scenario</th>
-                  <th>kind</th>
+                  <th>suite</th>
                   {report.conditions.map((cond) => <th>{cond}</th>)}
                 </tr>
               </thead>
@@ -121,19 +125,13 @@ if (report) {
                 {FIXTURES.map((f) => (
                   <tr>
                     <td>{f.id}</td>
-                    <td class="bench-num">{f.kind}</td>
+                    <td class="bench-num">{f.suite}</td>
                     {report.conditions.map((cond) => {
-                      const row = byKey.get(`${model}::${f.id}::${cond}`);
-                      if (!row) return <td class="bench-num">-</td>;
-                      const label = row.passed
-                        ? row.bounces
-                          ? `pass (${row.bounces} bounce)`
-                          : "pass"
-                        : row.falseBounce
-                          ? "false bounce"
-                          : "fail";
+                      const c = cellStats(model, f.id, cond);
+                      if (!c.total) return <td class="bench-num">-</td>;
+                      const label = `${c.passed}/${c.total}${c.bounces ? ` (${c.bounces}b)` : ""}`;
                       return (
-                        <td class={row.passed ? "bench-pass" : "bench-fail"}>
+                        <td class={c.passed === c.total ? "bench-pass" : "bench-fail"}>
                           {label}
                         </td>
                       );
@@ -151,8 +149,8 @@ if (report) {
   <section class="band">
     <div class="container">
       <div class="section-head">
-        <h2>the {FIXTURES.length} scenarios</h2>
-        <p>Reproduce locally with <code class="inline-code">npm run eval</code>. Full transcripts and verbatim bounce messages are committed in <code class="inline-code">evals/results/latest.json</code>.</p>
+        <h2>the {FIXTURES.length} scenarios &amp; live PR proof</h2>
+        <p>Reproduce locally with <code class="inline-code">npm run eval</code>, inspect full transcripts in <code class="inline-code">evals/results/latest.json</code>, or view live GitHub Action dogfooding on <a href="https://github.com/nicknisi/karen/pull/1">PR #1</a>.</p>
       </div>
 
       <div class="case-list">
@@ -160,7 +158,7 @@ if (report) {
           <article class="case-row">
             <div class="case-head">
               <h3>{item.title}</h3>
-              <span class="case-id">{item.id} ({item.kind})</span>
+              <span class="case-id">{item.id} ({item.suite})</span>
             </div>
             <dl class="trap-meta">
               <dt>prompt</dt>
