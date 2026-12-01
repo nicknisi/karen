@@ -5,7 +5,7 @@
 <h1 align="center">karen</h1>
 
 <p align="center">
-  <strong>Show me the receipt.</strong>
+  <strong>Let me speak to the agent.</strong>
 </p>
 
 <p align="center">
@@ -22,11 +22,9 @@
 
 ---
 
-## Why Karen exists (and why it pairs with Ponytail)
+## Why Karen exists
 
-[Ponytail](https://ponytail.dev) makes your agent write **less code**. Karen does not care how your agent writes code. Karen stands at the exit counter when the agent tries to close its turn and **demands the receipt**.
-
-Most agent skills are polite advice in a system prompt. Karen is **executable hook code** at the runtime completion boundary (`agent_before_settle` in Pi 1.7, `Stop` hook in Claude Code) backed by a deterministic zero-LLM verifier (`core/receipt.js` + `core/blast-radius.js`):
+Most agent skills are polite advice in a system prompt. Karen is **executable hook code** at the runtime completion boundary (`agent_before_settle` in Pi 1.7, `Stop` hook in Claude Code) backed by a deterministic zero-LLM verifier (`core/receipt.js` + `core/blast-radius.js`). Karen stands at the exit counter when the agent tries to close its turn and demands the receipt:
 
 ### Six deterministic receipts Karen checks before you leave the counter
 
@@ -130,6 +128,10 @@ npm run eval      # run n=3 multi-model live Pi extension bounce trials
 ```
 
 See [`evals/BENCHMARK.md`](./evals/BENCHMARK.md) and [`evals/results/latest.json`](./evals/results/latest.json) for full verbatim transcripts and bounce logs.
+
+## Credits
+
+Inspired by [Ponytail](https://ponytail.dev)'s minimalist spirit. Karen runs completely standalone (or alongside any coding skill).
 
 ## License
 

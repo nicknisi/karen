@@ -1,10 +1,10 @@
 ---
 name: karen
 description: >
-  Show Me the Receipt - active completion gate for AI coding agents. Prevents
-  stale test claims, weakened or skipped assertions, failed-check sign-offs,
-  and undisclosed stubs before a turn finishes. Works alongside Ponytail with
-  zero overlap. Levels: mild, full (default when active), hoa.
+  Let me speak to the agent - active completion gate for AI coding agents.
+  Prevents stale test claims, weakened or skipped assertions, failed-check
+  sign-offs, and undisclosed stubs before a turn finishes. Zero runtime
+  dependencies. Levels: mild, full (default when active), hoa.
 argument-hint: "[mild|full|hoa|off|check|status]"
 license: MIT
 ---
