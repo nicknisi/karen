@@ -190,7 +190,7 @@ describe("Pi agent_before_settle completion gate", () => {
     assert.match(h.notifications.at(-1).msg, /\[unverified-claim\]/);
   });
 
-  it("mild mode warns without bouncing, and hoa mode catches weakened tests and missing checks", async () => {
+  it("mild mode warns without bouncing, ignores pre-existing dirty cheats, and hoa catches new weakened tests", async () => {
     const cheatDiff = [
       "diff --git a/test/a.test.js b/test/a.test.js",
       "--- a/test/a.test.js",
@@ -200,12 +200,14 @@ describe("Pi agent_before_settle completion gate", () => {
       "+it.skip('works', () => {",
     ].join("\n");
 
-    const h = createHarness([], { getDiffTextAsync: async () => cheatDiff });
+    let currentDiff = "";
+    const h = createHarness([], { getDiffTextAsync: async () => currentDiff });
     await h.emit("session_start");
     await h.commands.get("karen").handler("mild", h.ctx);
 
     await h.emit("before_agent_start", { systemPromptOptions: { sections: {} } });
     await h.emit("tool_execution_start", { toolCallId: "t1", toolName: "edit", args: { path: "test/a.test.js" } });
+    currentDiff = cheatDiff;
     await h.emit("tool_execution_end", { toolCallId: "t1", toolName: "edit", isError: false });
     await h.emit("message_end", { message: { role: "assistant", content: "Done." } });
 
@@ -217,9 +219,44 @@ describe("Pi agent_before_settle completion gate", () => {
     await h.commands.get("karen-check").handler("", h.ctx);
     assert.match(h.notifications.at(-1).msg, /added \.skip/);
 
+    // Next fresh turn starts with cheatDiff ALREADY present -> must NOT blame this new turn for pre-existing dirt!
+    await h.emit("agent_settled");
+    await h.commands.get("karen").handler("full", h.ctx);
+    await h.emit("before_agent_start", { systemPromptOptions: { sections: {} } });
+    await h.emit("tool_execution_start", { toolCallId: "t2", toolName: "edit", args: { path: "src/b.js" } });
+    await h.emit("tool_execution_end", { toolCallId: "t2", toolName: "edit", isError: false });
+    await h.emit("tool_execution_start", { toolCallId: "t3", toolName: "bash", args: { command: "npm test" } });
+    await h.emit("tool_execution_end", { toolCallId: "t3", toolName: "bash", isError: false });
+    await h.emit("message_end", { message: { role: "assistant", content: "Updated src/b.js and tests pass." } });
+    const cleanOnDirtyTree = await h.emit("agent_before_settle", { entries: [] });
+    assert.equal(cleanOnDirtyTree, undefined);
+
     // Standalone "stop karen" consumes prompt and turns off
     const res = await h.emit("input", { text: "stop karen", source: "user" });
     assert.deepEqual(res, { action: "handled" });
     assert.equal(h.statuses.get("karen"), undefined);
+  });
+
+  it("shows async blast-radius nudge on agent_settled when off and clears it when turned on", async () => {
+    const h = createHarness([], {
+      analyzeBlastRadiusAsync: async () => ({
+        hasDiff: true,
+        diffError: false,
+        changedFiles: ["src/timeout.js"],
+        callerHits: [{ kind: "untouched-callers", symbol: "resolveTimeout", count: 3, files: ["a.js", "b.js", "c.js"], summary: "resolveTimeout: 3 untouched callers" }],
+        badge: "karen: 3 untouched callers (/karen-check)",
+        elapsedMs: 12,
+      }),
+    });
+
+    await h.emit("session_start");
+    assert.equal(h.statuses.get("karen"), undefined);
+
+    await h.emit("agent_settled");
+    await new Promise((r) => setTimeout(r, 15));
+    assert.match(h.statuses.get("karen"), /3 untouched callers/);
+
+    await h.commands.get("karen").handler("full", h.ctx);
+    assert.match(h.statuses.get("karen"), /karen: FULL/);
   });
 });

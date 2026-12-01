@@ -23,7 +23,7 @@ const VERIFICATION_PATTERNS = [
 ];
 
 // Rejects commands that mask a failing exit code (`npm test || true`, `npm test || :`, `npm test || exit 0`).
-const MASKED_FAILURE_RX = /\|\|\s*(?:true|:|exit\s+0)\b/;
+const MASKED_FAILURE_RX = /\|\|\s*(?:true\b|:(?=\s|$)|exit\s+0\b)/;
 
 export function isVerificationCommand(command) {
   const raw = String(command || "").trim();
@@ -254,19 +254,23 @@ export function auditReceipt({
   //    - Prefer tool-agnostic code-diff hash comparison when available (catches sed -i, formatters, ast_rewrite,
   //      AND avoids false positives when an edit is reverted back to the exact verified tree!).
   //    - Fall back to seq comparison when hashes are not supplied.
+  const emptyHash = hashCodeDiff("");
   const hashStale =
     lastPassingCheck !== null &&
     lastVerifiedCodeHash !== null &&
     currentCodeHash !== null &&
     currentCodeHash !== lastVerifiedCodeHash;
-  const hashFresh =
+  // Only treat matching hashes as "reverted back to verified state" when the diff is non-empty
+  // (otherwise an edit to a brand-new untracked file would stay invisible to `git diff`).
+  const hashRevertedClean =
     lastPassingCheck !== null &&
     lastVerifiedCodeHash !== null &&
     currentCodeHash !== null &&
-    currentCodeHash === lastVerifiedCodeHash;
+    currentCodeHash === lastVerifiedCodeHash &&
+    currentCodeHash !== emptyHash;
   const seqStale = Boolean(lastCodeEdit && lastPassingCheck && lastCodeEdit.seq > lastPassingCheck.seq);
 
-  if (hashStale || (!hashFresh && seqStale)) {
+  if (hashStale || (!hashRevertedClean && seqStale)) {
     const staleFiles = [...new Set(codeEdits.filter((e) => e.seq > lastPassingCheck.seq).map((e) => e.path))];
     const target = staleFiles.length ? staleFiles.join(", ") : "code files";
     violations.push({

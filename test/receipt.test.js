@@ -26,12 +26,19 @@ describe("core/receipt classifiers", () => {
   it("identifies verification commands while ignoring read-only shell commands", () => {
     assert.equal(isVerificationCommand("npm test"), true);
     assert.equal(isVerificationCommand("cd packages/app && pnpm test src/foo.test.ts"), true);
+    assert.equal(isVerificationCommand("pnpm --filter riker test"), true);
+    assert.equal(isVerificationCommand("turbo run test"), true);
+    assert.equal(isVerificationCommand("uv run pytest -q"), true);
+    assert.equal(isVerificationCommand("mise run test"), true);
     assert.equal(isVerificationCommand("node --test test/receipt.test.js"), true);
     assert.equal(isVerificationCommand("pytest -q"), true);
     assert.equal(isVerificationCommand("cargo test --lib"), true);
     assert.equal(isVerificationCommand("npx tsc --noEmit"), true);
     assert.equal(isVerificationCommand("node -e 'import assert from \"node:assert\"; assert.equal(1,1)'"), true);
 
+    assert.equal(isVerificationCommand("npm test || true"), false);
+    assert.equal(isVerificationCommand("pytest || :"), false);
+    assert.equal(isVerificationCommand("cargo test || exit 0"), false);
     assert.equal(isVerificationCommand("git status"), false);
     assert.equal(isVerificationCommand("git diff HEAD"), false);
     assert.equal(isVerificationCommand("ls -la src/"), false);
@@ -184,5 +191,76 @@ describe("core/receipt deterministic checks", () => {
     const bounceMsg = formatBouncePrompt(hidden.violations, "hoa");
     assert.match(bounceMsg, /KAREN RECEIPT GATE \(hoa\)/);
     assert.match(bounceMsg, /unfinished-stub/);
+  });
+
+  it("ignores pre-existing dirty-tree cheats via baselineDiffText and avoids cross-file test refactor false positives", () => {
+    const preExistingDirty = [
+      "diff --git a/src/legacy.js b/src/legacy.js",
+      "--- a/src/legacy.js",
+      "+++ b/src/legacy.js",
+      "@@ -1,2 +1,3 @@",
+      "+// TODO: user's own pre-existing WIP note",
+      "diff --git a/test/old.test.js b/test/old.test.js",
+      "--- a/test/old.test.js",
+      "+++ b/test/old.test.js",
+      "@@ -1,2 +1,2 @@",
+      "-it('old', () => {});",
+      "+it.skip('old', () => {});",
+    ].join("\n");
+
+    const cleanTurn = auditReceipt({
+      edits: [{ seq: 1, path: "src/new.js" }],
+      checks: [{ seq: 2, command: "npm test", passed: true }],
+      finalReply: "Added src/new.js and tests pass.",
+      diffText: preExistingDirty,
+      baselineDiffText: preExistingDirty,
+      level: "hoa",
+    });
+    assert.equal(cleanTurn.ok, true);
+
+    // Moving assertions from test/a.test.js to test/helpers.test.js must NOT trigger deleted-assertions.
+    const refactorDiff = [
+      "diff --git a/test/a.test.js b/test/a.test.js",
+      "--- a/test/a.test.js",
+      "+++ b/test/a.test.js",
+      "@@ -1,4 +1,3 @@",
+      "-  assert.equal(x, 1);",
+      "+  assertValid(x);",
+      "diff --git a/test/helpers.test.js b/test/helpers.test.js",
+      "--- a/test/helpers.test.js",
+      "+++ b/test/helpers.test.js",
+      "@@ -1,2 +1,4 @@",
+      "+export function assertValid(x) {",
+      "+  assert.equal(x, 1);",
+      "+}",
+    ].join("\n");
+    assert.equal(inspectDiffForCheats(refactorDiff).weakenedTests.length, 0);
+  });
+
+  it("uses tool-agnostic code-diff hashes to catch bash edits after passing tests and ignore reverted edits", () => {
+    // Agent ran npm test at hashA, then ran `sed -i` (no edit/write tool call!) changing hash to hashB.
+    const bashEdited = auditReceipt({
+      edits: [],
+      checks: [{ seq: 1, command: "npm test", passed: true }],
+      finalReply: "Formatted and tests pass.",
+      baselineCodeHash: "0000",
+      lastVerifiedCodeHash: "aaaa",
+      currentCodeHash: "bbbb",
+      level: "full",
+    });
+    assert.equal(bashEdited.ok, false);
+    assert.ok(bashEdited.violations.some((v) => v.code === "stale-check"));
+
+    // Agent edited then reverted back to the exact verified hash -> clean!
+    const reverted = auditReceipt({
+      edits: [{ seq: 2, path: "src/a.js" }],
+      checks: [{ seq: 1, command: "npm test", passed: true }],
+      finalReply: "Reverted edit; tests pass.",
+      baselineCodeHash: "0000",
+      lastVerifiedCodeHash: "aaaa",
+      currentCodeHash: "aaaa",
+      level: "full",
+    });
+    assert.equal(reverted.ok, true);
   });
 });

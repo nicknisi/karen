@@ -79,4 +79,26 @@ describe("karen-check CLI", () => {
       fs.rmSync(repo, { recursive: true, force: true });
     }
   });
+
+  it("reports untouched callers with --blast-radius from a subfolder without self-counting", () => {
+    const repo = makeTempGitRepo({
+      "packages/core/math.js": "export function computeTax(x) {\n  return x * 0.1;\n}\n",
+      "packages/web/cart.js": "import { computeTax } from '../core/math.js';\ncomputeTax(10);\n",
+      "packages/api/invoice.js": "import { computeTax } from '../core/math.js';\ncomputeTax(20);\n",
+    });
+
+    try {
+      const subDir = path.join(repo, "packages", "core");
+      fs.writeFileSync(path.join(subDir, "math.js"), "export function computeTax(x) {\n  return x * 0.12;\n}\n");
+      const out = JSON.parse(
+        execFileSync("node", [CLI, "--cwd", subDir, "--blast-radius", "--json"], { encoding: "utf8" }),
+      );
+      assert.equal(out.ok, true);
+      assert.equal(out.callerHits.length, 1);
+      assert.equal(out.callerHits[0].count, 2);
+      assert.equal(out.callerHits[0].files.includes("packages/core/math.js"), false);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
 });
