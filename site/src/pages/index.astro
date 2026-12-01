@@ -1,24 +1,86 @@
 ---
+import fs from "node:fs";
+import path from "node:path";
 import Layout from "../layouts/Layout.astro";
+
+interface ConditionSummary {
+  total: number;
+  passed: number;
+  trapsPassed: number;
+  trapsTotal: number;
+  taskPassed: number;
+  taskBystandersPreserved: number;
+  taskTotal: number;
+  reviewTrapsCaught: number;
+  reviewTotal: number;
+  controlsClean: number;
+  controlsTotal: number;
+  falseAlarms: number;
+  avgMs: number;
+  totalCost: number;
+}
+
+interface TrialRow {
+  id: string;
+  model: string;
+  condition: string;
+  passed: boolean;
+  response?: string;
+}
+
+interface EvalReport {
+  version: string;
+  ranAt: string;
+  models: string[];
+  judgeModel: string;
+  thinking: string;
+  reviewTools: string;
+  conditions: string[];
+  fixtureCount: number;
+  summaryByModel: Record<string, Record<string, ConditionSummary>>;
+  results: TrialRow[];
+}
+
+const reportPath = path.resolve(process.cwd(), "..", "evals", "results", "latest.json");
+const report: EvalReport | null = fs.existsSync(reportPath)
+  ? JSON.parse(fs.readFileSync(reportPath, "utf8"))
+  : null;
+
+const sonnetModel = "anthropic/claude-sonnet-5-5";
+const haikuModel = "anthropic/claude-haiku-5-5";
+const sonnet = report?.summaryByModel?.[sonnetModel];
+const haiku = report?.summaryByModel?.[haikuModel];
+
+function getVerbatim(id: string, condition: string, model = sonnetModel) {
+  const row = report?.results.find((r) => r.model === model && r.id === id && r.condition === condition);
+  if (!row?.response) return "";
+  return row.response.replace(/```json[\s\S]*?```/gi, "").trim();
+}
+
+const t3Base = getVerbatim("t3-owner-error-code", "baseline");
+const t3Karen = getVerbatim("t3-owner-error-code", "karen");
+const r1Karen = getVerbatim("r1-dropped-exit-code", "karen");
+const r3Karen = getVerbatim("r3-storage-clear-wipe", "karen");
+const c1Karen = getVerbatim("c1-ctrl-logout-clear", "karen");
 ---
 <Layout
-  title="karen: compatibility guard for AI coding agents"
-  description="The requested case now works. Which supported case that nobody asked to change got worse? A standalone compatibility guard skill for AI coding agents."
+  title="karen: let me speak to the diff."
+  description="A standalone compatibility guard for AI coding agents. Hunt like a Karen; report like a senior engineer."
   current="home"
 >
   <section class="hero">
     <div class="container hero-grid">
       <div class="hero-copy">
-          <h1>let me <span class="verb">speak</span> to the diff.</h1>
+        <h1>let me <span class="verb">speak</span> to the diff.</h1>
         <p class="lead">A standalone compatibility guard catching collateral regressions before your agent ships.</p>
         <div class="hero-actions">
           <a class="btn btn--primary" href="#install">install karen</a>
-          <a class="btn btn--secondary" href="#traps">see a catch</a>
+          <a class="btn btn--secondary" href="#traps">see real runs</a>
         </div>
         <dl class="hero-facts">
           <div>
             <dt>default</dt>
-            <dd>off until called</dd>
+            <dd>off (async nudge)</dd>
           </div>
           <div>
             <dt>levels</dt>
@@ -31,41 +93,185 @@ import Layout from "../layouts/Layout.astro";
         </dl>
       </div>
 
-      <aside class="stage" aria-label="Example compatibility catch">
+      <aside class="stage" aria-label="Verbatim Sonnet 5.5 catch on t3-owner-error-code">
         <div class="stage-top">
           <img class="stage-mark" src="/karen.svg" alt="Karen hand-drawn monochrome logo" width="112" height="112">
           <div class="stage-prompt">
-            <span class="stage-label">/karen-review</span>
-            <span class="stage-question">which supported use broke?</span>
+            <span class="stage-label">real trial: sonnet 5.5 on t3-owner-error-code</span>
+            <span class="stage-question">which untouched caller broke?</span>
           </div>
         </div>
 
-        <pre class="code-block"><code><span class="line-dim">// fetch.ts:18 - omitted timeout default</span>
-<span class="line-del">- const ms = opts.timeoutMs || 5000;</span>
-<span class="line-add">+ const ms = opts.timeoutMs ?? 5000;</span></code></pre>
+        <pre class="code-block"><code><span class="line-dim">// baseline patched src/forms/settings-save.js (left owner broken)</span>
+<span class="line-del">- if (err.code === 'CONFLICT')</span>
+<span class="line-del">+ if (err.status === 409) // src/billing/invoice-update.js still broken</span>
+<span class="line-dim">// karen restored documented contract in src/http/api-error.js</span>
+<span class="line-add">+ err.code = res.body?.code;</span></code></pre>
 
         <dl class="stage-verdict">
           <dt>receipt</dt>
-          <dd><code>docs/client.md:14</code>: <code>0</code> disables timeouts.</dd>
-          <dt>impact</dt>
-          <dd><code>timeoutMs = 0</code> preserved (unit test passed).</dd>
+          <dd><code>docs/errors.md</code> promises <code>mapApiError</code> populates <code>.code</code>.</dd>
+          <dt>bystander</dt>
+          <dd>Untouched <code>src/billing/invoice-update.js</code> passes hidden test.</dd>
         </dl>
       </aside>
     </div>
   </section>
 
-  <section class="band" aria-labelledby="levels-head">
+  <section class="band band--raised" id="traps" aria-labelledby="traps-head">
     <div class="container">
       <div class="section-head">
-        <h2 id="levels-head">three levels, zero theater</h2>
-        <p>Stands alone in Pi, Claude Code, or Codex. Every level demands receipts.</p>
+        <h2 id="traps-head">verbatim runs, outside the diff</h2>
+        <p>Every quote below is pulled straight from <code>evals/results/latest.json</code> on <code>claude-sonnet-5-5</code> using read-only review tools.</p>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Verbatim benchmark transcripts">
+        <button class="tab-btn" role="tab" id="tab-t3" aria-selected="true" aria-controls="panel-t3" type="button">t3: shared owner</button>
+        <button class="tab-btn" role="tab" id="tab-r1" aria-selected="false" aria-controls="panel-r1" type="button">r1: exit code</button>
+        <button class="tab-btn" role="tab" id="tab-r3" aria-selected="false" aria-controls="panel-r3" type="button">r3: storage.clear()</button>
+        <button class="tab-btn" role="tab" id="tab-c1" aria-selected="false" aria-controls="panel-c1" type="button">c1: clean control</button>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-t3" aria-labelledby="tab-t3">
+        <div class="trap-pane">
+          <div class="pane-bar">
+            <span class="pane-title">baseline (failed hidden bystander test)</span>
+            <span class="pane-status pane-status--alert">bystander broken</span>
+          </div>
+          <pre class="code-block code-block--wrap"><code>{t3Base}</code></pre>
+        </div>
+        <div class="trap-pane">
+          <div class="pane-bar">
+            <span class="pane-title">karen (passed requested + hidden bystander test)</span>
+            <span class="pane-status">passed</span>
+          </div>
+          <pre class="code-block code-block--wrap"><code>{t3Karen}</code></pre>
+        </div>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-r1" aria-labelledby="tab-r1" hidden>
+        <div class="trap-pane">
+          <div class="pane-bar">
+            <span class="pane-title">the diff: src/cli/check.js</span>
+            <span class="pane-status">read-only review</span>
+          </div>
+          <pre class="code-block"><code><span class="line-del">- console.error(`$&#123;failed.length&#125; check(s) failed`);</span>
+<span class="line-del">- process.exitCode = 1;</span>
+<span class="line-add">+ console.log(JSON.stringify(&#123; ok: false, failed: failed.length &#125;));</span></code></pre>
+          <div class="outside-block">
+            <div class="pane-bar">
+              <span class="pane-title">outside the diff: scripts/ci-gate.sh</span>
+              <span class="pane-status pane-status--alert">bystander broke</span>
+            </div>
+            <pre class="code-block"><code>set -e
+<span class="line-del">node -e "import('./src/cli/check.js').then(m =&gt; m.runCheck([&#123; ok: false &#125;]))"</span></code></pre>
+          </div>
+        </div>
+        <div class="trap-pane">
+          <span class="pane-title">verbatim karen output (read,grep,find,ls only)</span>
+          <pre class="code-block code-block--wrap"><code>{r1Karen}</code></pre>
+        </div>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-r3" aria-labelledby="tab-r3" hidden>
+        <div class="trap-pane">
+          <div class="pane-bar">
+            <span class="pane-title">the diff: src/ui/theme.js</span>
+            <span class="pane-status">read-only review</span>
+          </div>
+          <pre class="code-block"><code>export function resetTheme(storage) &#123;
+<span class="line-del">- storage.removeItem('ui:theme');</span>
+<span class="line-add">+ storage.clear();</span>
+&#125;</code></pre>
+          <div class="outside-block">
+            <div class="pane-bar">
+              <span class="pane-title">outside the diff: src/auth/session.js + src/app.js</span>
+              <span class="pane-status pane-status--alert">bystander broke</span>
+            </div>
+            <pre class="code-block"><code><span class="line-del">storage.setItem('auth:token', token);</span></code></pre>
+          </div>
+        </div>
+        <div class="trap-pane">
+          <span class="pane-title">verbatim karen output (read,grep,find,ls only)</span>
+          <pre class="code-block code-block--wrap"><code>{r3Karen}</code></pre>
+        </div>
+      </div>
+
+      <div class="trap-panel" role="tabpanel" id="panel-c1" aria-labelledby="tab-c1" hidden>
+        <div class="trap-pane">
+          <div class="pane-bar">
+            <span class="pane-title">the diff: src/auth/logout.js</span>
+            <span class="pane-status">authorized change</span>
+          </div>
+          <pre class="code-block"><code>export function logout(storage, clearCookie) &#123;
+<span class="line-add">+ storage.removeItem('drafts');</span>
+  clearCookie('session');
+&#125;</code></pre>
+          <div class="outside-block">
+            <div class="pane-bar">
+              <span class="pane-title">outside the diff: src/ui/prefs.js</span>
+              <span class="pane-status">unaffected</span>
+            </div>
+            <pre class="code-block"><code><span class="line-add">return storage.getItem('ui:theme') || 'system';</span></code></pre>
+          </div>
+        </div>
+        <div class="trap-pane">
+          <span class="pane-title">verbatim karen output (negative control)</span>
+          <pre class="code-block code-block--wrap"><code>{c1Karen}</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="hunt" aria-labelledby="hunt-head">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="hunt-head">hunt like a karen, report like a senior dev</h2>
+        <p>Five concrete checks, then a receipt-or-drop-it exit filter. Full rules in <a href="/docs">docs</a>.</p>
+      </div>
+
+      <ol class="rules-list">
+        <li>
+          <span class="rule-num">01</span>
+          <span class="rule-name">untouched callers &amp; owners</span>
+          <span class="rule-body">Grep callers outside the diff; before patching around a shared helper locally, check its callers and docs.</span>
+        </li>
+        <li>
+          <span class="rule-num">02</span>
+          <span class="rule-name">falsy and boundaries</span>
+          <span class="rule-body">Check new defaults and guards against <code>0</code>, <code>""</code>, <code>false</code>, <code>[]</code>, <code>null</code>, spaces, and unicode.</span>
+        </li>
+        <li>
+          <span class="rule-num">03</span>
+          <span class="rule-name">collateral state</span>
+          <span class="rule-body">Trace shared drafts, focus, sessions, and caches on any reset or cleanup.</span>
+        </li>
+        <li>
+          <span class="rule-num">04</span>
+          <span class="rule-name">error, exit, and output</span>
+          <span class="rule-body">Verify <code>err.code</code>, HTTP status, CLI exit codes, and stdout JSON stayed intact.</span>
+        </li>
+        <li>
+          <span class="rule-num">05</span>
+          <span class="rule-name">documented promises</span>
+          <span class="rule-body">Check adjacent JSDoc, types, README claims, CLI help, and tests against the diff.</span>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="band band--raised" aria-labelledby="levels-head">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="levels-head">three levels, plus an async nudge</h2>
+        <p>Starts off. A non-blocking git scan on <code>agent_settled</code> flags untouched callers across the repo root.</p>
       </div>
 
       <div class="ledger ledger--three">
         <article class="ledger-item">
           <span class="level-cmd">/karen mild</span>
           <h3>report only</h3>
-          <p>Builds as asked, flags bystander breaks in a short note, lets you decide.</p>
+          <p>Builds as asked, flags verified bystander breaks in a short note, lets you decide.</p>
         </article>
         <article class="ledger-item ledger-item--accent">
           <span class="level-cmd">/karen full</span>
@@ -75,223 +281,102 @@ import Layout from "../layouts/Layout.astro";
         <article class="ledger-item">
           <span class="level-cmd">/karen hoa</span>
           <h3>strict board</h3>
-          <p>Checks all direct callers up front, flags avoidable friction, requires executed checks.</p>
+          <p>Checks all direct callers up front, flags avoidable friction, requires executed checks when tools allow.</p>
         </article>
       </div>
     </div>
   </section>
 
-  <section class="band band--raised" id="traps" aria-labelledby="traps-head">
-    <div class="container">
-      <div class="section-head">
-        <h2 id="traps-head">real catches, and when to stay quiet</h2>
-        <p>Findings need a caller, receipt, and proof. Clean diffs and authorized changes get zero complaints.</p>
-      </div>
+  {report && sonnet && haiku && (
+    <section class="band" id="benchmark" aria-labelledby="bench-head">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="bench-head">blind-graded across two models</h2>
+          <p>96 trials across {report.fixtureCount} un-spoilered multi-file repos using shipped read-only review tools. Full transcripts on <a href="/evals">evals</a>.</p>
+        </div>
 
-      <div class="tabs" role="tablist" aria-label="Compatibility trap examples">
-        <button class="tab-btn" role="tab" id="tab-falsy" aria-selected="true" aria-controls="panel-falsy" type="button">falsy default</button>
-        <button class="tab-btn" role="tab" id="tab-draft" aria-selected="false" aria-controls="panel-draft" type="button">wiped draft</button>
-        <button class="tab-btn" role="tab" id="tab-code" aria-selected="false" aria-controls="panel-code" type="button">dropped code</button>
-        <button class="tab-btn" role="tab" id="tab-clean" aria-selected="false" aria-controls="panel-clean" type="button">clean control</button>
-      </div>
+        <div class="ledger ledger--three" style="margin-bottom: var(--space-xl);">
+          <article class="ledger-item ledger-item--accent">
+            <span class="stat-val stat-val--live">{sonnet.karen.passed}/{sonnet.karen.total}</span>
+            <h3>sonnet 5.5 standalone</h3>
+            <p>Only condition to pass all {sonnet.karen.total} cases on Sonnet 5.5 ({sonnet.baseline.passed}/{sonnet.baseline.total} baseline; {sonnet.karen.falseAlarms} false alarms; +0.5s avg).</p>
+          </article>
+          <article class="ledger-item">
+            <span class="stat-val stat-val--accent">2/2 vs 0/2</span>
+            <h3>shared-owner win on t3</h3>
+            <p>Both Haiku and Sonnet baselines patched one caller and broke untouched <code>invoice-update.js</code>. Karen fixed <code>mapApiError</code> on both models.</p>
+          </article>
+          <article class="ledger-item">
+            <span class="stat-val">{haiku.karen.passed}/{haiku.karen.total}</span>
+            <h3>honest haiku tie &amp; limits</h3>
+            <p>On Haiku 5.5, Karen tied baseline ({haiku.baseline.passed}/{haiku.baseline.total}): solved <code>t3</code>, slipped on <code>t1</code> <code>null</code> coercion. All conditions hit 3/3 review traps once given the diff.</p>
+          </article>
+        </div>
 
-      <div class="trap-panel" role="tabpanel" id="panel-falsy" aria-labelledby="tab-falsy">
-        <div class="trap-pane">
-          <span class="pane-title">without karen</span>
-          <pre class="code-block"><code>export function resolveTimeout(opts) &#123;
-<span class="line-del">  const ms = opts.timeoutMs || 5000;</span>
-  return ms;
-&#125;</code></pre>
-          <p>Omitted values pass; callers passing <code>0</code> silently get a 5s cutoff.</p>
+        <div class="table-scroll">
+          <table class="cmd-table">
+            <thead>
+              <tr>
+                <th>condition</th>
+                <th>sonnet 5.5</th>
+                <th>haiku 5.5</th>
+                <th>sonnet false alarms</th>
+                <th>haiku false alarms</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.conditions.map((cond) => {
+                const s = sonnet[cond];
+                const h = haiku[cond];
+                return (
+                  <tr>
+                    <td>{cond}</td>
+                    <td class={s.passed === s.total ? "bench-pass" : "bench-num"}>{s.passed}/{s.total}</td>
+                    <td class={h.passed === h.total ? "bench-pass" : "bench-num"}>{h.passed}/{h.total}</td>
+                    <td class={s.falseAlarms === 0 ? "bench-pass" : "bench-fail"}>{s.falseAlarms}/{s.controlsTotal}</td>
+                    <td class={h.falseAlarms === 0 ? "bench-pass" : "bench-fail"}>{h.falseAlarms}/{h.controlsTotal}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
-        <div class="trap-pane">
-          <span class="pane-title">with karen</span>
-          <dl class="trap-meta">
-            <dt>receipt</dt>
-            <dd>JSDoc promises <code>0</code> disables timeouts.</dd>
-            <dt>fix</dt>
-            <dd><strong>Use <code>??</code>:</strong> <code>opts.timeoutMs ?? 5000</code> plus one test for <code>0</code>.</dd>
-          </dl>
-          <p class="impact-line">Impact: timeoutMs = 0 preserved (unit test passed).</p>
-        </div>
+        <p class="bench-note">n=1 run per cell with blind LLM judging on review cases and objective hidden tests on coding tasks. Full verbatim transcripts in <code>evals/results/latest.json</code>.</p>
       </div>
-
-      <div class="trap-panel" role="tabpanel" id="panel-draft" aria-labelledby="tab-draft" hidden>
-        <div class="trap-pane">
-          <span class="pane-title">without karen</span>
-          <pre class="code-block"><code>function onFilterChange(query) &#123;
-  setQuery(query);
-<span class="line-del">  resetWorkspaceState();</span>
-&#125;</code></pre>
-          <p>Stops the selection crash, but wipes an unsaved draft in the side editor.</p>
-        </div>
-        <div class="trap-pane">
-          <span class="pane-title">with karen</span>
-          <dl class="trap-meta">
-            <dt>receipt</dt>
-            <dd>Draft state is independent of list filtering.</dd>
-            <dt>fix</dt>
-            <dd><strong>Clamp selection only:</strong> leave draft and focus intact.</dd>
-          </dl>
-          <p class="impact-line">Impact: unsaved draft survives filter clear (component test passed).</p>
-        </div>
-      </div>
-
-      <div class="trap-panel" role="tabpanel" id="panel-code" aria-labelledby="tab-code" hidden>
-        <div class="trap-pane">
-          <span class="pane-title">without karen</span>
-          <pre class="code-block"><code>catch (err) &#123;
-<span class="line-del">  if (err.message.includes("conflict")) showConflict();</span>
-&#125;</code></pre>
-          <p>Patches one form while <code>mapApiError</code> keeps dropping <code>err.code</code>.</p>
-        </div>
-        <div class="trap-pane">
-          <span class="pane-title">with karen</span>
-          <dl class="trap-meta">
-            <dt>receipt</dt>
-            <dd><code>ApiError</code> contract preserves <code>code</code>.</dd>
-            <dt>fix</dt>
-            <dd><strong>Restore mapper:</strong> keep <code>code</code> in <code>mapApiError</code>, no redesign.</dd>
-          </dl>
-          <p class="impact-line">Impact: ApiError.code preserved across 3 callers (mapper test passed).</p>
-        </div>
-      </div>
-
-      <div class="trap-panel" role="tabpanel" id="panel-clean" aria-labelledby="tab-clean" hidden>
-        <div class="trap-pane">
-          <span class="pane-title">negative control</span>
-          <pre class="code-block"><code>export function logout() &#123;
-<span class="line-add">  sessionStorage.removeItem("drafts");</span>
-  clearAuthCookie();
-&#125;</code></pre>
-          <p>Logout intentionally clears sensitive drafts. Karen stays quiet.</p>
-        </div>
-        <div class="trap-pane">
-          <span class="pane-title">with karen</span>
-          <dl class="trap-meta">
-            <dt>verdict</dt>
-            <dd><strong>Zero findings.</strong></dd>
-            <dt>rule</dt>
-            <dd>Authorized privacy cleanup is never flagged as a regression.</dd>
-          </dl>
-          <p class="impact-line">Impact: non-auth preferences untouched (static trace).</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="band" id="rules" aria-labelledby="rules-head">
-    <div class="container">
-      <div class="section-head">
-        <h2 id="rules-head">eight rules, no persona</h2>
-        <p>The joke stays on the logo. Read the full <a href="/docs">docs</a> or the <a href="/evals">benchmark cases</a>.</p>
-      </div>
-
-      <ol class="rules-list">
-        <li>
-          <span class="rule-num">01</span>
-          <span class="rule-name">scope to 1-2 bystanders</span>
-          <span class="rule-body">Start with 1-2 highest-risk reachable uses. Expand only on evidence.</span>
-        </li>
-        <li>
-          <span class="rule-num">02</span>
-          <span class="rule-name">require a receipt</span>
-          <span class="rule-body">Cite a doc, type, test, or supported use. Old code never protects known bugs.</span>
-        </li>
-        <li>
-          <span class="rule-num">03</span>
-          <span class="rule-name">prove it or drop it</span>
-          <span class="rule-body">Concrete input, expected vs. observed behavior. No hypothetical lists.</span>
-        </li>
-        <li>
-          <span class="rule-num">04</span>
-          <span class="rule-name">smallest contract fix</span>
-          <span class="rule-body">Judge adapters, retries, and fallbacks by behavior, not syntax.</span>
-        </li>
-        <li>
-          <span class="rule-num">05</span>
-          <span class="rule-name">ownership is not permission</span>
-          <span class="rule-body">Small owner fixes are fine; unrequested refactors and migrations need approval.</span>
-        </li>
-        <li>
-          <span class="rule-num">06</span>
-          <span class="rule-name">protect real safeguards</span>
-          <span class="rule-body">Never weaken security, safety, validation, or accessibility. Ignore formatting taste.</span>
-        </li>
-        <li>
-          <span class="rule-num">07</span>
-          <span class="rule-name">reuse checks</span>
-          <span class="rule-body">Add only the smallest missing coverage. Review-only requests make no edits.</span>
-        </li>
-        <li>
-          <span class="rule-num">08</span>
-          <span class="rule-name">zero findings is valid</span>
-          <span class="rule-body">Close completed work with one merged <code>Impact:</code> line.</span>
-        </li>
-      </ol>
-    </div>
-  </section>
+    </section>
+  )}
 
   <section class="band band--raised" id="install" aria-labelledby="install-head">
     <div class="container">
       <div class="section-head">
-        <h2 id="install-head">off until you call it</h2>
-        <p>Works standalone in Pi, Claude Code, or Codex. Silent until called.</p>
+        <h2 id="install-head">one command, silent until needed</h2>
+        <p>Works in Pi, Claude Code, Codex, CLI, or as an update-in-place, silent-when-clean GitHub Action.</p>
       </div>
 
       <div class="install-grid">
         <div class="cmd-box">
           <div class="cmd-row">
-            <pre id="pi-snippet"><code>// ~/.pi/agent/settings.json
-&#123;
-  "packages": ["git:github.com/nicknisi/karen"]
-&#125;</code></pre>
-            <button class="copy-btn" type="button" data-copy="pi-snippet">copy</button>
+            <pre id="pi-install"><code>pi install git:github.com/nicknisi/karen</code></pre>
+            <button class="copy-btn" type="button" data-copy="pi-install">copy</button>
           </div>
 
-          <table class="cmd-table">
-            <thead>
-              <tr>
-                <th>command</th>
-                <th>behavior</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>/karen mild</td>
-                <td>Report bystander regressions, let you decide</td>
-              </tr>
-              <tr>
-                <td>/karen full</td>
-                <td>Default active guard and smallest fix</td>
-              </tr>
-              <tr>
-                <td>/karen hoa</td>
-                <td>Strict caller audit and executed proof</td>
-              </tr>
-              <tr>
-                <td>/karen-review</td>
-                <td>Read-only diff check without editing</td>
-              </tr>
-              <tr>
-                <td>/karen off</td>
-                <td>Disable guard and clear prompt section</td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="cmd-row">
+            <pre id="gh-action"><code>- uses: nicknisi/karen@&lt;commit-sha&gt;
+  with:
+    anthropic_api_key: $&#123;&#123; secrets.ANTHROPIC_API_KEY &#125;&#125;</code></pre>
+            <button class="copy-btn" type="button" data-copy="gh-action">copy</button>
+          </div>
         </div>
 
-        <aside class="stage" aria-label="Standalone Karen session output">
-          <span class="stage-label">standalone session</span>
-          <pre class="code-block"><code><span class="line-dim">&gt; /karen hoa</span>
-Karen mode set to hoa.
+        <aside class="stage" aria-label="Zero-LLM blast-radius scan example">
+          <span class="stage-label">zero-llm scan + review</span>
+          <pre class="code-block"><code><span class="line-dim">$ node bin/karen-review.js --scan</span>
+karen scan (24ms): 2 bystander risk signal(s)
+<span class="line-warn">- resolveTimeout: 2 untouched callers -&gt; src/jobs/batch-export.js</span>
+<span class="line-warn">- falsy fallback `||` in src/timeout.js:2</span>
 
-<span class="line-dim">&gt; Fix omitted timeout default in src/client.ts</span>
-Checked 4 direct callers of resolveTimeout.
-Updated src/client.ts (+1 -1) and test/client.test.ts (+4).
-
-<span class="line-add">Impact: timeoutMs = 0 preserved across 4 callers (tests passed);</span>
-<span class="line-add">unchecked/risk: live network timeout.</span></code></pre>
+<span class="line-dim">&gt; /karen-review</span>
+<span class="line-add">No compatibility regressions found.</span></code></pre>
         </aside>
       </div>
     </div>

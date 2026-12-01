@@ -1,7 +1,7 @@
 /* Hallmark · shape: Split Studio · genre: atmospheric · theme: Lumen (deal 1/3, seed karen-tight-compatibility-guard-5761·95ed4df5·2026-11-30·r0) · job: try · draw: 549dfb
- * hero: Stage · nav: floating pill · footer: colophon block · imagery: the product · signature: live bystander catch stage beside Karen mark
+ * hero: Stage · nav: floating pill · footer: colophon block · imagery: the product · signature: live outside-the-diff bystander walkthrough beside Karen mark
  * axes: dark/roman-serif/warm · posture: restrained · contrast: pass · fold: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: E, kept landing copy concise while docs and evals live on dedicated routes */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: E, kept landing tight while full logs and docs live on /evals and /docs */
 /* Hallmark · waive 38iii · Lumen theme names the rose verb in h1 as its single accented word · keeps Lumen visual signature on the hero verb */
 /* Hallmark · waive 47c · blueprint grid appears strictly inside hero stage well, never behind prose · carries Lumen console texture for the code diff */
 @import url("./tokens.css");
@@ -320,6 +320,12 @@ h2 {
   max-width: 100%;
 }
 
+.code-block--wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
 .line-del {
   color: var(--color-accent-2);
 }
@@ -330,6 +336,10 @@ h2 {
 
 .line-dim {
   color: var(--color-muted);
+}
+
+.line-warn {
+  color: var(--color-accent);
 }
 
 .stage-verdict {
@@ -380,7 +390,7 @@ h2 {
   max-width: 46ch;
 }
 
-/* Ledgers (4-col platforms and 3-col levels) */
+/* Ledgers (4-col and 3-col) */
 .ledger {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -422,13 +432,28 @@ h2 {
   color: var(--color-ink-2);
 }
 
+.stat-val {
+  font-family: var(--font-display);
+  font-size: var(--text-3xl);
+  line-height: 1;
+  color: var(--color-ink);
+}
+
+.stat-val--live {
+  color: var(--color-live);
+}
+
+.stat-val--accent {
+  color: var(--color-accent);
+}
+
 .level-cmd {
   font-family: var(--font-outlier);
   font-size: var(--text-xs);
   color: var(--color-accent);
 }
 
-/* Interactive trap switcher */
+/* Synchronized outside-the-diff walkthrough */
 .tabs {
   display: flex;
   flex-wrap: wrap;
@@ -462,7 +487,7 @@ h2 {
 
 .trap-panel {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
   border: var(--rule-hair) solid var(--color-rule);
   border-radius: var(--radius-card);
   background: var(--color-paper);
@@ -483,10 +508,35 @@ h2 {
   background: var(--color-paper-2);
 }
 
+.pane-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
 .pane-title {
   font-size: var(--text-xs);
   color: var(--color-muted);
   text-transform: lowercase;
+}
+
+.pane-status {
+  font-family: var(--font-outlier);
+  font-size: var(--text-xs);
+  color: var(--color-live);
+}
+
+.pane-status--alert {
+  color: var(--color-accent-2);
+}
+
+.outside-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding-top: var(--space-sm);
+  border-top: var(--rule-hair) solid var(--color-rule);
 }
 
 .trap-meta {
@@ -530,7 +580,7 @@ h2 {
   color: var(--color-live);
 }
 
-/* 8 rules list */
+/* 6-point hunt list */
 .rules-list {
   list-style: none;
   margin: 0;
@@ -563,7 +613,7 @@ h2 {
   color: var(--color-ink-2);
 }
 
-/* Install & docs grids */
+/* Tables (commands & real benchmark scoreboard) */
 .install-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -627,7 +677,7 @@ h2 {
 .cmd-table th,
 .cmd-table td {
   text-align: left;
-  padding: var(--space-sm) 0;
+  padding: var(--space-sm) var(--space-md) var(--space-sm) 0;
   border-bottom: var(--rule-hair) solid var(--color-rule);
 }
 
@@ -641,12 +691,44 @@ h2 {
   font-family: var(--font-outlier);
   font-size: var(--text-xs);
   color: var(--color-ink);
-  padding-right: var(--space-md);
   white-space: nowrap;
 }
 
 .cmd-table td:last-child {
   color: var(--color-ink-2);
+  padding-right: 0;
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.bench-num {
+  font-family: var(--font-outlier);
+  font-size: var(--text-xs);
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+
+.cmd-table td.bench-pass,
+.bench-pass {
+  font-family: var(--font-outlier);
+  font-size: var(--text-xs);
+  color: var(--color-live);
+}
+
+.cmd-table td.bench-fail,
+.bench-fail {
+  font-family: var(--font-outlier);
+  font-size: var(--text-xs);
+  color: var(--color-accent-2);
+}
+
+.bench-note {
+  margin-top: var(--space-md);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
 }
 
 /* Eval cases list */

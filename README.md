@@ -5,11 +5,11 @@
 <h1 align="center">karen</h1>
 
 <p align="center">
-  <strong>The requested case now works. Which supported case that nobody asked to change got worse?</strong>
+  <strong>Let me speak to the diff.</strong>
 </p>
 
 <p align="center">
-  A standalone compatibility guard for AI coding agents. Zero dependencies, works on its own or alongside other skills like <a href="https://ponytail.dev">Ponytail</a>.
+  A standalone compatibility guard for AI coding agents. Hunt like a Karen; report like a senior engineer. Zero runtime dependencies.
 </p>
 
 <p align="center">
@@ -20,84 +20,103 @@
 
 ## Why Karen exists
 
-AI coding agents are polite pushovers. Ask them to fix Problem A and they happily break a bystander's workflow, override a valid falsy default (`0`), wipe unrelated UI state, swallow an error code, or slap a call-site band-aid over a broken contract.
+AI coding agents routinely make the requested case pass while quietly breaking an adjacent supported behavior: clobbering `0` with `||`, fixing a UI crash by wiping an unrelated draft, patching one caller while leaving a broken shared helper for untouched callers, or dropping a CLI exit code.
 
-Inspired by the Urban Dictionary archetype ("makes solutions to others' problems an inconvenience to her although she isn't even remotely affected") and modeled on [Ponytail](https://ponytail.dev)'s minimalist engineering craft, **Karen** keeps the wit in the name and logo and puts eight hard, non-roleplay rules in the runtime prompt:
+Karen pairs an active **5-point Bystander Hunt** with a strict **receipt-or-drop-it exit filter** so the agent checks untouched callers and contracts, then stays quiet when nothing actually broke.
 
-- **Ponytail** keeps the agent from overbuilding.
-- **Karen** keeps the agent from breaking everyone else while building.
+## The 5-Point Bystander Hunt (`skills/karen/SKILL.md`)
 
-## The 8 Rules (`skills/karen/SKILL.md`)
+1. **Untouched callers and shared owners:** grep callers of every modified export, function, option, route, flag, or schema outside the diff. Before patching around a broken shared helper locally, check its other callers and docs; restoring a documented contract in the owner is a task-bounded fix, not an API redesign.
+2. **Falsy and boundary values:** check new defaults, fallbacks (`||`), and guards against `0`, `""`, `false`, `[]`, `{}`, `null`, `undefined`, negatives, and valid strings with spaces or unicode.
+3. **Collateral state and focus:** trace unrelated user state (drafts, focus, scroll, sessions, caches) sharing scope with any reset or cleanup.
+4. **Error, exit, and output contracts:** check whether `err.code`, HTTP status, CLI exit codes, or stdout/JSON shape shifted downstream.
+5. **Documented promises:** check adjacent JSDoc, types, README claims, CLI help, and existing tests against the diff.
 
-1. **Scope to 1-2 highest-risk bystanders** first (defaults, valid inputs, state preservation, error semantics, callers). Expand only on concrete evidence or explicit scope.
-2. **Require a contract receipt** (requirement, doc, type, test, or demonstrated supported use). Old behavior does not protect known bugs or authorized changes.
-3. **Prove it or drop it** with a concrete input and expected vs. observed behavior. Never invent hypothetical complaint lists or claim unrun checks passed.
-4. **Pick the smallest contract-preserving fix.** Judge adapters, retries, casts, and fallbacks by behavior, not syntax.
-5. **Ownership is not authorization.** Small owner-layer fixes are allowed; unrequested public-contract changes, migrations, and broad refactors need approval.
-6. **Protect real safeguards.** Never weaken required security, safety, validation, or accessibility for compatibility. Formatting taste is not a finding.
-7. **Reuse checks.** Add only the smallest missing coverage for risky requested and retained behavior. Review-only requests authorize no edits.
-8. **Zero findings is valid.** End completed coding or review tasks with one merged line: `Impact: <retained behavior + evidence>; unchecked/risk: <specific gap>.`
+**Exit filter:** every finding requires an affected caller, material impact, a contract receipt, and concrete input vs. expected/observed behavior. No checklist dumps, no receipt-less "worth considering" notes, never weaken required security/safety/accessibility, and clean diffs open with `No compatibility regressions found.`
 
 ## Levels
 
 | Level | Command | Behavior |
 |---|---|---|
-| **mild** | `/karen mild` | Report only. Build what was asked, flag receipt-backed bystander regressions in a short note, and let you decide. |
-| **full** | `/karen` or `/karen full` | Default when active. Check 1-2 highest-risk bystanders and fix verified regressions with the smallest patch. |
-| **hoa** | `/karen hoa` | Strict enforcement. Inspect all direct callers up front, push back if the ask shifts avoidable friction onto unaffected users, require executed checks (not static traces), and refuse sign-off on contract violations without explicit approval. |
+| **mild** | `/karen mild` | Report only. Build what was asked, hunt 1-2 highest-risk bystanders, list verified regressions in a note, and let you decide. |
+| **full** | `/karen` or `/karen full` | Default when active. Check 1-2 highest-risk bystanders per surface, expand on evidence, and apply the smallest contract-preserving fix. |
+| **hoa** | `/karen hoa` | Strict enforcement. Inspect all direct callers up front, push back on avoidable user friction, require executed checks when shell tools exist (or direct caller traces in read-only reviews), and refuse sign-off on contract breaks without approval. |
 
 ## Install
 
-### Pi
+### Pi (1 command)
 
-Add this package to `~/.pi/agent/settings.json`:
-
-```json
-{
-  "packages": [
-    "git:github.com/nicknisi/karen"
-  ]
-}
+```bash
+pi install git:github.com/nicknisi/karen
 ```
 
-Karen defaults to **`off`** so it never hijacks a session until you want it.
+Karen starts **`off`** by default. When Pi settles after an agent run (`agent_settled`), a non-blocking async git blast-radius scanner checks for untouched callers (across the full repo root, even from subfolders) and diff heuristics (`||` fallbacks, band-aid `err.message` checks, `storage.clear()`, dropped error codes), lighting up a quiet status-bar nudge only when a real risk signal fires.
 
 | Command | What it does |
 |---|---|
 | `/karen` | Enable `full` (or show status when already active) |
 | `/karen mild\|full\|hoa` | Switch active guard level for this session |
 | `/karen off` | Turn Karen off and remove its prompt section |
-| `/karen status` | Show current session level and configured default |
-| `/karen default mild\|full\|hoa\|off` | Save default startup mode (`~/.config/karen/config.json`) |
-| `/karen-review` | One-shot compatibility review of the current diff (no edits) |
-| `stop karen` | Deactivate Karen from a standalone message |
+| `/karen-review` | One-shot read-only compatibility review of the current diff |
+| `/karen scan [ref]` | Run the zero-LLM blast-radius scan immediately |
+| `/karen default <mode>` | Save default startup mode (`~/.config/karen/config.json`) |
+| `stop karen` | Standalone message that turns Karen off (consumed without burning a turn) |
 
-Environment overrides:
+Environment overrides: `KAREN_DEFAULT_MODE`, `KAREN_NO_NUDGE=1`, `KAREN_HIDE_STATUS=1`, `KAREN_QUIET_STARTUP=1`.
 
-- `KAREN_DEFAULT_MODE=mild|full|hoa|off` (highest priority)
-- `KAREN_HIDE_STATUS=1` (hide status-bar badge while keeping rules active)
-- `KAREN_QUIET_STARTUP=1` (silence startup notifications)
-
-### Claude Code / Agent Skills hosts
-
-Point your host at `./skills/karen/SKILL.md` (or load this repo as a Claude plugin via `.claude-plugin/plugin.json`):
-
-- `/karen <task>` - guard the task as you work.
-- `/karen` - review uncommitted changes (or the last commit) without editing.
-
-## Using with other skills (optional)
-
-Karen works completely standalone. If you also run another skill like [Ponytail](https://ponytail.dev), both stay out of each other's way: Karen injects its own prompt section (`sections.karen`) to preserve prompt caching, and Rule 8 merges its closing `Impact:` line into any existing skill footer so you never read two summaries.
-
-## Benchmarks
-
-See [`evals/BENCHMARK.md`](./evals/BENCHMARK.md) and [`evals/cases.json`](./evals/cases.json) for the five planted-trap families and three negative controls used to validate Karen without inflating false positives.
-
-## Tests
+### CLI (`bin/karen-review.js`)
 
 ```bash
-npm test
+# Zero-LLM blast-radius scan (default: flags symbols with >=2 untouched callers)
+node bin/karen-review.js --scan --base origin/main...HEAD
+
+# Silent-when-clean LLM review (direct API or sandboxed read-only `pi` without bash/secrets/context files)
+node bin/karen-review.js --base origin/main...HEAD --quiet-if-clean
 ```
+
+### GitHub Action (update-in-place, silent on clean PRs)
+
+```yaml
+name: Karen Compatibility Check
+on: [pull_request]
+
+jobs:
+  karen:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: nicknisi/karen@<commit-sha> # pin to a specific commit SHA
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Or set scan_only: "true" for zero-LLM untouched-caller alerts
+```
+
+Security and ergonomics:
+- Uses a hidden HTML marker (`<!-- karen-compat-review -->`) to update a single PR comment in place (and marks it resolved when a later push fixes the issue). Clean PRs get zero comments.
+- Untrusted PR diffs are nonce-delimited; PR comment output neutralizes `@mentions`, markdown images, and unsafe HTML tags; fork PRs without API secrets skip cleanly instead of failing CI.
+
+### Claude Code / Codex / Agent Skills
+
+Point your host at `skills/karen/SKILL.md` or `.claude-plugin/plugin.json`:
+
+- `/karen <task>` - guard changes as you work.
+- `/karen` - review uncommitted changes (or last commit) without editing.
+
+## Benchmarks & Tests
+
+```bash
+npm test                                    # unit tests (extension, blast-radius, CLI)
+npm run eval:dry                            # verify all 12 un-spoilered fixtures materialize cleanly
+npm run eval                                # run matched multi-model evals with blind grading
+```
+
+See [`evals/BENCHMARK.md`](./evals/BENCHMARK.md) and [`evals/results/latest.json`](./evals/results/latest.json) for full verbatim transcripts and measured results across Haiku 5.5 and Sonnet 5.5.
 
 ## License
 

@@ -10,8 +10,7 @@
     "skills",
     "claude-code",
     "compatibility",
-    "code-review",
-    "ponytail"
+    "code-review"
   ],
   "license": "MIT",
   "author": {
@@ -26,11 +25,16 @@
   "bugs": {
     "url": "https://github.com/nicknisi/karen/issues"
   },
+  "bin": {
+    "karen-review": "./bin/karen-review.js"
+  },
   "files": [
     "AGENTS.md",
     "LICENSE",
     "README.md",
+    "action.yml",
     "assets/",
+    "bin/",
     "skills/",
     "pi-extension/",
     "!pi-extension/test/",
@@ -40,7 +44,9 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test pi-extension/test/*.test.js"
+    "test": "node --test pi-extension/test/blast-radius.test.js pi-extension/test/cli.test.js pi-extension/test/karen.test.js",
+    "eval": "node evals/run.js",
+    "eval:dry": "node evals/run.js --dry-run"
   },
   "pi": {
     "extensions": [

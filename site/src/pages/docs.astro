@@ -8,21 +8,21 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
 ---
 <Layout
   title="docs - karen compatibility guard"
-  description="Usage, commands, levels (mild, full, hoa), environment flags, and the verbatim SKILL.md ruleset."
+  description="Pi install, mild/full/hoa levels, async zero-LLM blast-radius nudge, CLI, hardened GitHub Action, and verbatim SKILL.md rules."
   current="docs"
 >
   <section class="page-hero">
     <div class="container">
       <h1>usage and rules</h1>
-      <p class="lead">Karen is a standalone compatibility guard. Everything the agent sees comes from one file, <code class="inline-code">skills/karen/SKILL.md</code>.</p>
+      <p class="lead">Karen is a standalone compatibility guard with zero runtime dependencies. Every rule comes from <code class="inline-code">skills/karen/SKILL.md</code>.</p>
     </div>
   </section>
 
   <section class="band">
     <div class="container">
       <div class="section-head">
-        <h2>levels and commands</h2>
-        <p>Starts <code class="inline-code">off</code> so it never hijacks a session. Toggle a level for the current session or save a default.</p>
+        <h2>pi commands and levels</h2>
+        <p>Install in one line with <code class="inline-code">pi install git:github.com/nicknisi/karen</code>. Starts <code class="inline-code">off</code> with a non-blocking async blast-radius nudge on <code class="inline-code">agent_settled</code>.</p>
       </div>
 
       <div class="install-grid">
@@ -41,31 +41,35 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
               </tr>
               <tr>
                 <td>/karen mild</td>
-                <td>Build as asked; report bystander regressions in a note</td>
+                <td>Build as asked; report verified bystander breaks in a note</td>
               </tr>
               <tr>
                 <td>/karen full</td>
-                <td>Check 1-2 highest-risk bystanders and fix verified breaks</td>
+                <td>Hunt 1-2 highest-risk bystanders and apply smallest fix</td>
               </tr>
               <tr>
                 <td>/karen hoa</td>
-                <td>Inspect all direct callers up front; require executed checks</td>
+                <td>Inspect all direct callers up front; require executed checks when tools allow</td>
+              </tr>
+              <tr>
+                <td>/karen-review</td>
+                <td>One-shot read-only diff review (inlines rules cleanly even when busy)</td>
+              </tr>
+              <tr>
+                <td>/karen scan [ref]</td>
+                <td>Run async zero-LLM untouched-caller and heuristic diff scan</td>
               </tr>
               <tr>
                 <td>/karen off</td>
                 <td>Disable Karen and clear its prompt section</td>
               </tr>
               <tr>
-                <td>/karen-review</td>
-                <td>One-shot compatibility review of the current diff (no edits)</td>
-              </tr>
-              <tr>
                 <td>/karen default &lt;mode&gt;</td>
-                <td>Save default startup mode in <code>~/.config/karen/config.json</code></td>
+                <td>Save default startup mode atomically in <code>~/.config/karen/config.json</code></td>
               </tr>
               <tr>
                 <td>stop karen</td>
-                <td>Standalone user message that turns Karen off</td>
+                <td>Standalone message that turns Karen off without burning a turn</td>
               </tr>
             </tbody>
           </table>
@@ -85,6 +89,10 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
                 <td>Override startup mode (<code>mild</code>, <code>full</code>, <code>hoa</code>, <code>off</code>)</td>
               </tr>
               <tr>
+                <td>KAREN_NO_NUDGE</td>
+                <td>Set <code>1</code> to disable the post-turn blast-radius badge</td>
+              </tr>
+              <tr>
                 <td>KAREN_HIDE_STATUS</td>
                 <td>Set <code>1</code> to hide Pi status badge while rules stay active</td>
               </tr>
@@ -96,8 +104,29 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
           </table>
 
           <div class="cmd-row">
+            <pre id="cli-snippet"><code># Zero-LLM scan (default: >=2 untouched callers)
+node bin/karen-review.js --scan --fail-on-signals
+
+# Silent-when-clean LLM review (nonce-fenced)
+node bin/karen-review.js --base origin/main...HEAD --quiet-if-clean</code></pre>
+            <button class="copy-btn" type="button" data-copy="cli-snippet">copy</button>
+          </div>
+
+          <div class="cmd-row">
+            <pre id="gh-workflow"><code># .github/workflows/karen.yml (update-in-place, fork-safe)
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+    persist-credentials: false
+- uses: nicknisi/karen@&lt;commit-sha&gt;
+  with:
+    anthropic_api_key: $&#123;&#123; secrets.ANTHROPIC_API_KEY &#125;&#125;</code></pre>
+            <button class="copy-btn" type="button" data-copy="gh-workflow">copy</button>
+          </div>
+
+          <div class="cmd-row">
             <pre id="claude-snippet"><code># Claude Code / Codex / Agent Skills
-# Point at skills/karen/SKILL.md
+# Point at skills/karen/SKILL.md or .claude-plugin/plugin.json
 /karen &lt;task&gt;  # guard while working
 /karen         # review diff, no edits</code></pre>
             <button class="copy-btn" type="button" data-copy="claude-snippet">copy</button>
@@ -110,8 +139,8 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
   <section class="band band--raised">
     <div class="container">
       <div class="section-head">
-        <h2>standalone, or beside other skills</h2>
-        <p>Karen needs no companion skill. If you also run another skill such as Ponytail, both keep separate prompt sections and merge into one closing footer.</p>
+        <h2>hardened for untrusted diffs</h2>
+        <p>Local <code class="inline-code">pi</code> reviews run read-only (<code class="inline-code">read,grep,find,ls</code>), strip secrets from env, pass <code class="inline-code">--no-context-files</code>, nonce-fence diffs, and update one PR comment in place.</p>
       </div>
 
       <div class="source-wrap">

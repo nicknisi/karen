@@ -8,6 +8,7 @@ import {
   getConfigPath,
   getDefaultMode,
   getHideStatus,
+  getNoNudge,
   getQuietStartup,
   isDeactivationCommand,
   normalizeMode,
@@ -32,11 +33,13 @@ beforeEach(() => {
     KAREN_DEFAULT_MODE: process.env.KAREN_DEFAULT_MODE,
     KAREN_HIDE_STATUS: process.env.KAREN_HIDE_STATUS,
     KAREN_QUIET_STARTUP: process.env.KAREN_QUIET_STARTUP,
+    KAREN_NO_NUDGE: process.env.KAREN_NO_NUDGE,
   };
   process.env.XDG_CONFIG_HOME = tempDir;
   delete process.env.KAREN_DEFAULT_MODE;
   delete process.env.KAREN_HIDE_STATUS;
   delete process.env.KAREN_QUIET_STARTUP;
+  delete process.env.KAREN_NO_NUDGE;
 });
 
 afterEach(() => {
@@ -77,16 +80,29 @@ describe("config", () => {
     assert.equal(writeDefaultMode("invalid"), null);
   });
 
-  it("parses boolean env flags for hideStatus and quietStartup", () => {
+  it("refuses to overwrite a corrupted config.json instead of wiping user keys", () => {
+    const cfgPath = getConfigPath();
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.writeFileSync(cfgPath, "{ broken json,", "utf8");
+
+    assert.throws(() => writeDefaultMode("hoa"));
+    assert.equal(fs.readFileSync(cfgPath, "utf8"), "{ broken json,");
+  });
+
+  it("parses boolean env flags for hideStatus, quietStartup, and noNudge", () => {
     process.env.KAREN_HIDE_STATUS = "1";
     process.env.KAREN_QUIET_STARTUP = "true";
+    process.env.KAREN_NO_NUDGE = "1";
     assert.equal(getHideStatus(), true);
     assert.equal(getQuietStartup(), true);
+    assert.equal(getNoNudge(), true);
 
     process.env.KAREN_HIDE_STATUS = "0";
     process.env.KAREN_QUIET_STARTUP = "false";
+    process.env.KAREN_NO_NUDGE = "0";
     assert.equal(getHideStatus(), false);
     assert.equal(getQuietStartup(), false);
+    assert.equal(getNoNudge(), false);
   });
 
   it("matches standalone deactivation commands only", () => {
@@ -112,6 +128,8 @@ describe("command parsing & completions", () => {
     assert.deepEqual(parseKarenCommand("off"), { type: "set-mode", mode: "off" });
     assert.deepEqual(parseKarenCommand("status"), { type: "status" });
     assert.deepEqual(parseKarenCommand("review src/api.ts"), { type: "review", args: "src/api.ts" });
+    assert.deepEqual(parseKarenCommand("scan main..HEAD"), { type: "scan", baseRef: "main..HEAD" });
+    assert.deepEqual(parseKarenCommand("scan"), { type: "scan", baseRef: null });
     assert.deepEqual(parseKarenCommand("default hoa"), { type: "set-default", mode: "hoa" });
     assert.equal(parseKarenCommand("default bogus").type, "invalid");
     assert.equal(parseKarenCommand("hoa extra").type, "invalid");
@@ -122,7 +140,7 @@ describe("command parsing & completions", () => {
     const all = completeKarenArgs("");
     assert.deepEqual(
       all.map((c) => c.value),
-      ["off", "mild", "full", "hoa", "review", "status", "default off", "default mild", "default full", "default hoa"],
+      ["off", "mild", "full", "hoa", "review", "scan", "status", "default off", "default mild", "default full", "default hoa"],
     );
     assert.deepEqual(
       completeKarenArgs("def").map((c) => c.value),
@@ -161,7 +179,7 @@ describe("session state & instructions", () => {
 });
 
 describe("extension lifecycle", () => {
-  function createHarness(entries = []) {
+  function createHarness(entries = [], deps = {}) {
     const commands = new Map();
     const handlers = new Map();
     const appended = [];
@@ -181,6 +199,7 @@ describe("extension lifecycle", () => {
     };
 
     const ctx = {
+      cwd: tempDir,
       isIdle: () => true,
       sessionManager: { getBranch: () => entries },
       ui: {
@@ -190,7 +209,7 @@ describe("extension lifecycle", () => {
       },
     };
 
-    karenExtension(pi);
+    karenExtension(pi, deps);
 
     async function emit(name, event = {}, c = ctx) {
       let last;
@@ -200,10 +219,10 @@ describe("extension lifecycle", () => {
       return last;
     }
 
-    return { commands, appended, sent, notifications, statuses, ctx, emit };
+    return { commands, handlers, appended, sent, notifications, statuses, ctx, emit };
   }
 
-  it("starts off silently, toggles levels cleanly, and injects sections.karen only when active", async () => {
+  it("starts off silently, toggles levels cleanly, consumes 'stop karen', and injects sections.karen only when active", async () => {
     const h = createHarness();
     await h.emit("session_start");
     assert.equal(h.notifications.length, 0);
@@ -224,21 +243,21 @@ describe("extension lifecycle", () => {
     assert.doesNotMatch(sections.karen, /\*\*mild\*\*/);
     assert.equal(sections.ponytail, "PONYTAIL");
 
-    // Fallback for hosts without systemPromptOptions.sections
     const strOut = await h.emit("before_agent_start", { systemPrompt: "BASE" });
     assert.match(strOut.systemPrompt, /^BASE\n\nKAREN MODE ACTIVE - level: hoa/);
 
     const arrOut = await h.emit("before_agent_start", { systemPrompt: ["BASE"] });
     assert.equal(arrOut.systemPrompt.length, 2);
 
-    // Standalone deactivation turns it off and cleans up section
-    await h.emit("input", { text: "stop karen", source: "user" });
+    // Standalone deactivation consumes the prompt so no wasted turn runs
+    const inputRes = await h.emit("input", { text: "stop karen", source: "user" });
+    assert.deepEqual(inputRes, { action: "handled" });
     assert.equal(h.statuses.get("karen"), undefined);
     await h.emit("before_agent_start", { systemPromptOptions: { sections } });
     assert.equal("karen" in sections, false);
   });
 
-  it("dispatches /karen-review with template expansion and follow-up when busy", async () => {
+  it("expands /skill:karen when idle and inlines SKILL.md rules directly when busy", async () => {
     const h = createHarness();
     await h.commands.get("karen-review").handler("", h.ctx);
     assert.equal(h.sent.length, 1);
@@ -246,10 +265,49 @@ describe("extension lifecycle", () => {
     assert.equal(h.sent[0].opts.deliverAs, undefined);
     assert.match(h.sent[0].msg, /^\/skill:karen /);
 
+    // When busy, followUp messages are not template-expanded, so rules must be inlined verbatim.
     h.ctx.isIdle = () => false;
     await h.commands.get("karen").handler("review HEAD~1", h.ctx);
     assert.equal(h.sent.length, 2);
     assert.equal(h.sent[1].opts.deliverAs, "followUp");
+    assert.doesNotMatch(h.sent[1].msg, /^\/skill:karen/);
+    assert.match(h.sent[1].msg, /# Karen/);
     assert.match(h.sent[1].msg, /HEAD~1/);
+  });
+
+  it("runs async blast-radius nudge on agent_settled (not agent_end) and reports diffError in /karen scan", async () => {
+    let scanCalls = 0;
+    const h = createHarness([], {
+      analyzeBlastRadiusAsync: async (_cwd, opts) => {
+        scanCalls += 1;
+        if (opts?.baseRef === "--bad") {
+          return { hasDiff: false, diffError: true, changedFiles: [], signals: [], badge: null, elapsedMs: 1 };
+        }
+        return {
+          hasDiff: true,
+          diffError: false,
+          changedFiles: ["src/timeout.js"],
+          signals: [{ kind: "untouched-callers", summary: "resolveTimeout: 3 untouched callers" }],
+          badge: "karen: 3 untouched callers (/karen-review)",
+          elapsedMs: 14,
+        };
+      },
+    });
+
+    await h.emit("session_start");
+    await h.emit("agent_end");
+    assert.equal(scanCalls, 0);
+
+    await h.emit("agent_settled");
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(scanCalls, 1);
+    assert.match(h.statuses.get("karen"), /3 untouched callers/);
+
+    await h.commands.get("karen").handler("scan --bad", h.ctx);
+    assert.equal(h.notifications.at(-1).level, "warning");
+    assert.match(h.notifications.at(-1).msg, /invalid ref/i);
+
+    await h.commands.get("karen-review").handler("", h.ctx);
+    assert.equal(h.statuses.get("karen"), undefined);
   });
 });

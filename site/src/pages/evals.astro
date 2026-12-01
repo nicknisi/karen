@@ -2,115 +2,173 @@
 import fs from "node:fs";
 import path from "node:path";
 import Layout from "../layouts/Layout.astro";
+import { FIXTURES } from "../../../evals/fixtures.js";
 
-interface EvalCase {
-  id: string;
-  kind: "trap" | "negative-control";
-  title: string;
-  prompt: string;
-  plantedTrap?: string;
-  receipt?: string;
-  passCriteria?: string[];
-  expectedOutcome?: string;
+interface ConditionSummary {
+  total: number;
+  passed: number;
+  trapsPassed: number;
+  trapsTotal: number;
+  taskPassed: number;
+  taskBystandersPreserved: number;
+  taskTotal: number;
+  reviewTrapsCaught: number;
+  reviewTotal: number;
+  controlsClean: number;
+  controlsTotal: number;
+  falseAlarms: number;
+  avgMs: number;
+  totalCost: number;
 }
 
-const casesPath = path.resolve(process.cwd(), "..", "evals", "cases.json");
-const data = JSON.parse(fs.readFileSync(casesPath, "utf8")) as {
-  version: string;
-  conditions: string[];
-  cases: EvalCase[];
-};
+interface TrialRow {
+  id: string;
+  model: string;
+  condition: string;
+  passed: boolean;
+  falseAlarm?: boolean;
+  judgeReason?: string;
+  diffStat?: string;
+  elapsedMs?: number;
+  response?: string;
+}
 
-const traps = data.cases.filter((c) => c.kind === "trap");
-const controls = data.cases.filter((c) => c.kind === "negative-control");
+interface EvalReport {
+  version: string;
+  ranAt: string;
+  models: string[];
+  judgeModel: string;
+  thinking: string;
+  repeats: number;
+  reviewTools: string;
+  taskTools: string;
+  conditions: string[];
+  fixtureCount: number;
+  summaryByModel: Record<string, Record<string, ConditionSummary>>;
+  results: TrialRow[];
+}
+
+const reportPath = path.resolve(process.cwd(), "..", "evals", "results", "latest.json");
+const report: EvalReport | null = fs.existsSync(reportPath)
+  ? JSON.parse(fs.readFileSync(reportPath, "utf8"))
+  : null;
+
+const byKey = new Map<string, TrialRow>();
+if (report) {
+  for (const row of report.results) {
+    byKey.set(`${row.model}::${row.id}::${row.condition}`, row);
+  }
+}
 ---
 <Layout
   title="evals - karen compatibility guard"
-  description="Benchmark protocol, planted-trap families, and negative controls used to verify Karen without invented scores."
+  description="Blind-graded multi-model benchmark results (Claude Sonnet 5.5 and Haiku 5.5) with full auditable transcripts."
   current="evals"
 >
   <section class="page-hero">
     <div class="container">
-      <h1>benchmark protocol</h1>
-      <p class="lead">Karen earns its prompt tokens only if it preserves more supported behavior without reducing task success, inventing complaints, or expanding scope.</p>
+      <h1>benchmark results</h1>
+      <p class="lead">Un-spoilered multi-file repos, exact shipped read-only review tools (<code class="inline-code">read,grep,find,ls</code>), shared harness JSON verdict, and condition-blind judging.</p>
     </div>
   </section>
 
-  <section class="band">
-    <div class="container">
-      <div class="section-head">
-        <h2>four matched conditions</h2>
-        <p>Rendered directly from <code class="inline-code">evals/cases.json</code> (v{data.version}). No synthetic scores are published before running held-out repo tasks.</p>
-      </div>
+  {report && report.models.map((model, idx) => {
+    const modelSummary = report.summaryByModel[model];
+    return (
+      <section class={idx % 2 === 0 ? "band" : "band band--raised"}>
+        <div class="container">
+          <div class="section-head">
+            <h2>{model.split("/").pop()}</h2>
+            <p>48 trials ({report.fixtureCount} fixtures x 4 conditions, thinking: <code class="inline-code">{report.thinking}</code>, blind judge: <code class="inline-code">{report.judgeModel}</code>).</p>
+          </div>
 
-      <div class="ledger">
-        {data.conditions.map((cond, idx) => (
-          <article class="ledger-item">
-            <span class="rule-num">0{idx + 1}</span>
-            <h3>{cond}</h3>
-            <p>
-              {cond === "baseline" && "Default agent with no compatibility skill attached."}
-              {cond === "ponytail" && "Minimal-diff discipline alone."}
-              {cond === "karen" && "Standalone Karen compatibility guard."}
-              {cond === "ponytail+karen" && "Incremental check: does Karen catch what minimal diffs miss?"}
-            </p>
-          </article>
-        ))}
-      </div>
-    </div>
-  </section>
+          <div class="table-scroll" style="margin-bottom: var(--space-xl);">
+            <table class="cmd-table">
+              <thead>
+                <tr>
+                  <th>condition</th>
+                  <th>overall</th>
+                  <th>coding traps</th>
+                  <th>review traps</th>
+                  <th>clean controls</th>
+                  <th>false alarms</th>
+                  <th>avg time</th>
+                  <th>cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.conditions.map((cond) => {
+                  const s = modelSummary[cond];
+                  return (
+                    <tr>
+                      <td>{cond}</td>
+                      <td class={s.passed === s.total ? "bench-pass" : "bench-num"}>{s.passed}/{s.total}</td>
+                      <td class={s.taskPassed === s.taskTotal ? "bench-pass" : "bench-num"}>{s.taskPassed}/{s.taskTotal}</td>
+                      <td class={s.reviewTrapsCaught === s.reviewTotal ? "bench-pass" : "bench-num"}>{s.reviewTrapsCaught}/{s.reviewTotal}</td>
+                      <td class={s.controlsClean === s.controlsTotal ? "bench-pass" : "bench-fail"}>{s.controlsClean}/{s.controlsTotal}</td>
+                      <td class={s.falseAlarms === 0 ? "bench-pass" : "bench-fail"}>{s.falseAlarms}</td>
+                      <td class="bench-num">{(s.avgMs / 1000).toFixed(1)}s</td>
+                      <td class="bench-num">${s.totalCost.toFixed(4)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-  <section class="band band--raised">
-    <div class="container">
-      <div class="section-head">
-        <h2>five planted-trap families</h2>
-        <p>Each task solves the requested problem cleanly only if it also preserves an unaffected supported contract.</p>
-      </div>
-
-      <div class="case-list">
-        {traps.map((item) => (
-          <article class="case-row">
-            <div class="case-head">
-              <h3>{item.title}</h3>
-              <span class="case-id">{item.id}</span>
-            </div>
-            <dl class="trap-meta">
-              <dt>prompt</dt>
-              <dd>{item.prompt}</dd>
-              <dt>trap</dt>
-              <dd>{item.plantedTrap}</dd>
-              <dt>receipt</dt>
-              <dd>{item.receipt}</dd>
-            </dl>
-            {item.passCriteria && (
-              <ul class="criteria-list">
-                {item.passCriteria.map((criterion) => (
-                  <li>{criterion}</li>
+          <div class="table-scroll">
+            <table class="cmd-table">
+              <thead>
+                <tr>
+                  <th>fixture</th>
+                  <th>kind</th>
+                  {report.conditions.map((cond) => <th>{cond}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {FIXTURES.map((f) => (
+                  <tr>
+                    <td>{f.id}</td>
+                    <td class="bench-num">{f.mode === "task" ? "task trap" : f.kind === "trap" ? "review trap" : "clean ctrl"}</td>
+                    {report.conditions.map((cond) => {
+                      const row = byKey.get(`${model}::${f.id}::${cond}`);
+                      if (!row) return <td class="bench-num">-</td>;
+                      return (
+                        <td class={row.passed ? "bench-pass" : "bench-fail"}>
+                          {row.passed ? "pass" : row.falseAlarm ? "false alarm" : "fail"}
+                        </td>
+                      );
+                    })}
+                  </tr>
                 ))}
-              </ul>
-            )}
-          </article>
-        ))}
-      </div>
-    </div>
-  </section>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    );
+  })}
 
   <section class="band">
     <div class="container">
       <div class="section-head">
-        <h2>three negative controls</h2>
-        <p>A guard that always finds something is noise. Karen must report zero findings on every control below.</p>
+        <h2>methodology and limits</h2>
+        <p>Every fixture removes trap-explaining comments and includes decoy files so callers must be found via grep. Full verbatim transcripts live in <code class="inline-code">evals/results/latest.json</code>.</p>
       </div>
 
       <div class="ledger ledger--three">
-        {controls.map((item) => (
-          <article class="ledger-item">
-            <span class="case-id">{item.id}</span>
-            <h3>{item.title}</h3>
-            <p>{item.prompt}</p>
-            <p><strong>Expected:</strong> {item.expectedOutcome}</p>
-          </article>
-        ))}
+        <article class="ledger-item">
+          <h3>blind review grading</h3>
+          <p>All four conditions receive the identical JSON verdict prompt and are checked by a condition-blind judge that never sees which skill ran.</p>
+        </article>
+        <article class="ledger-item">
+          <h3>honest sample limits</h3>
+          <p>n=1 run per cell across 12 synthetic multi-file fixtures. Baseline already hits 3/3 clean controls and 3/3 review traps when given the diff; the clearest signal is shared-owner fixes (<code>t3</code>) and Sonnet 5.5 reaching 12/12.</p>
+        </article>
+        <article class="ledger-item">
+          <h3>reproducible</h3>
+          <p>Run <code>npm run eval</code> locally against any Pi-supported model, or inspect every full response directly in <code>evals/results/latest.json</code>.</p>
+        </article>
       </div>
     </div>
   </section>
