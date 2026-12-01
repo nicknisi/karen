@@ -7,6 +7,7 @@
 // - Tracks Edit, Write, MultiEdit, NotebookEdit, and Bash tool calls + tool results
 
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { getDiffText } from "../core/git.js";
 import { auditReceipt, formatBouncePrompt, isVerificationCommand } from "../core/receipt.js";
 import { getDefaultMode } from "../pi-extension/config.js";
@@ -169,7 +170,16 @@ function readStdin() {
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
   readStdin()
     .then((raw) => {
       if (!raw.trim()) return;

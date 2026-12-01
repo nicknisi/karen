@@ -53,13 +53,20 @@ The levels directly control **bounce caps** and **which deterministic receipts r
 
 ## Install
 
-### Pi (1 command)
+| Host | What you get | Default state |
+|---|---|---|
+| **Pi** | Full `agent_before_settle` bounce gate, `/karen` commands, `SKILL.md`, and async blast-radius nudge | `off` (activate with `/karen` or `/karen default full`) |
+| **Claude Code** | Full `Stop` hook bounce gate + `/karen` skill | `off` (activate via `config.json` or `KAREN_DEFAULT_MODE`) |
+| **Codex, Cursor, OpenCode & Agent Skills hosts** | `skills/karen/SKILL.md` receipt rules (no runtime hook bounce; pair with CLI/CI for hard enforcement) | On-demand via `/karen` or `$karen` |
+| **GitHub Actions & Local CLI** | Zero-LLM, zero-API-key diff check (`weakened-test`, `--hoa` stubs, `--blast-radius`) | Runs on every PR or CLI invocation |
+
+### Pi
 
 ```bash
 pi install git:github.com/nicknisi/karen
 ```
 
-Starts **`off`** by default (with the quiet async blast-radius status nudge).
+Karen starts **`off`** by default (with the quiet async blast-radius status nudge). Toggle per session with `/karen` (`full`), `/karen hoa`, or `/karen mild`, or persist a default with `/karen default full`.
 
 | Command | What it does |
 |---|---|
@@ -72,15 +79,51 @@ Starts **`off`** by default (with the quiet async blast-radius status nudge).
 
 Environment overrides: `KAREN_DEFAULT_MODE=mild|full|hoa|off`, `KAREN_NO_NUDGE=1`, `KAREN_HIDE_STATUS=1`, `KAREN_QUIET_STARTUP=1`.
 
-### Claude Code (`Stop` hook)
+### Claude Code
 
-Load this repo as a Claude Code plugin (`.claude-plugin/plugin.json` wires `hooks/hooks.json` -> `hooks/claude-stop.js`, validated against real `~/.claude/projects/*/*.jsonl` transcript schemas including `api-request-blob`, `isMeta`, and `isSidechain` filtering). Set `KAREN_DEFAULT_MODE=full` or `hoa` (or `~/.config/karen/config.json`) to enforce completion receipts on every turn.
+Inside Claude Code:
+
+```text
+/plugin marketplace add nicknisi/karen
+/plugin install karen@karen
+```
+
+Or from your terminal (or to test a local clone without installing):
+
+```bash
+claude plugin marketplace add nicknisi/karen
+claude plugin install karen@karen
+
+# Local checkout test
+claude --plugin-dir ~/Developer/karen
+```
+
+**Turn on the `Stop` hook:** Because Karen defaults to `off`, the `Stop` hook (`hooks/claude-stop.js`, validated against real `~/.claude/projects/*/*.jsonl` transcripts including `api-request-blob`, `isMeta`, and `isSidechain` filtering) stays inactive until you configure a default level (`full` or `hoa`):
+
+```bash
+# Option 1: config file (~/.config/karen/config.json)
+mkdir -p ~/.config/karen
+printf '{\n  "defaultMode": "full"\n}\n' > ~/.config/karen/config.json
+
+# Option 2: environment variable (shell profile or ~/.claude/settings.json "env")
+export KAREN_DEFAULT_MODE=hoa
+```
+
+### Codex, Cursor, OpenCode & other Agent Skills hosts
+
+Install `skills/karen/SKILL.md` with the Agent Skills CLI (or clone the repo and point your host at `skills/karen/SKILL.md`):
+
+```bash
+npx skills add nicknisi/karen
+```
+
+These hosts load Karen's receipt rules as a skill; for deterministic exit-counter blocking outside Pi or Claude Code, run `bin/karen-check.js` locally or in GitHub Actions.
 
 ### CLI & GitHub Action (zero LLM, zero API keys, fork-safe)
 
 ```bash
-# Check a diff for weakened tests, TODO/stubs (--hoa), and untouched callers (--blast-radius)
-node bin/karen-check.js --base origin/main...HEAD --hoa --blast-radius --fail-on-issues
+git clone https://github.com/nicknisi/karen.git
+node karen/bin/karen-check.js --base origin/main...HEAD --hoa --blast-radius --fail-on-issues
 ```
 
 ```yaml

@@ -8,12 +8,12 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
 ---
 <Layout
   title="docs - karen receipt completion gate"
-  description="How mild/full/hoa work in hook code: Pi agent_before_settle gate, Claude Code Stop hook, zero-LLM blast-radius nudge, CLI, and GitHub Action."
+  description="Explicit install steps for Pi, Claude Code, Codex/Cursor/OpenCode, CLI, and GitHub Actions, plus how mild/full/hoa work in hook code."
   current="docs"
 >
   <section class="page-hero">
     <div class="container">
-      <h1>usage and hooks</h1>
+      <h1>install, hooks, and levels</h1>
       <p class="lead">Karen is executable hook code at the completion counter, not polite system-prompt suggestions. Standalone, zero runtime dependencies.</p>
     </div>
   </section>
@@ -21,8 +21,111 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
   <section class="band">
     <div class="container">
       <div class="section-head">
+        <h2>install by agent</h2>
+        <p>Pi and Claude Code get full runtime bounce gates. Codex, Cursor, OpenCode, and other Agent Skills hosts load <code class="inline-code">SKILL.md</code> and pair with CLI or CI for hard enforcement.</p>
+      </div>
+
+      <div class="table-scroll" style="margin-bottom: var(--space-xl);">
+        <table class="cmd-table">
+          <thead>
+            <tr>
+              <th>host</th>
+              <th>enforcement</th>
+              <th>default</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>pi</td>
+              <td>Full <code>agent_before_settle</code> bounce gate, <code>/karen</code> commands, <code>SKILL.md</code>, async blast-radius nudge</td>
+              <td><code>off</code> (toggle with <code>/karen</code>)</td>
+            </tr>
+            <tr>
+              <td>claude code</td>
+              <td>Full <code>Stop</code> hook bounce gate (validated on real JSONL transcripts) + <code>/karen</code> skill</td>
+              <td><code>off</code> (set <code>defaultMode</code> or env)</td>
+            </tr>
+            <tr>
+              <td>codex, cursor, opencode</td>
+              <td><code>skills/karen/SKILL.md</code> receipt rules (add CLI or GitHub Action for hard blocking)</td>
+              <td>on-demand via <code>/karen</code> or <code>$karen</code></td>
+            </tr>
+            <tr>
+              <td>github actions &amp; cli</td>
+              <td>Deterministic zero-LLM check: weakened tests, <code>--hoa</code> stubs, <code>--blast-radius</code></td>
+              <td>runs per PR or CLI call</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="install-grid">
+        <div class="cmd-box">
+          <div class="cmd-row">
+            <pre id="doc-pi"><code># Pi
+pi install git:github.com/nicknisi/karen
+
+# Inside Pi:
+/karen full            # 1 bounce max
+/karen hoa             # 2 bounces + missing-check + stubs
+/karen default full    # persist across sessions</code></pre>
+            <button class="copy-btn" type="button" data-copy="doc-pi">copy</button>
+          </div>
+
+          <div class="cmd-row">
+            <pre id="doc-claude"><code># Claude Code (inside Claude Code)
+/plugin marketplace add nicknisi/karen
+/plugin install karen@karen
+
+# Or via CLI / local checkout:
+claude plugin marketplace add nicknisi/karen
+claude plugin install karen@karen
+claude --plugin-dir ~/Developer/karen
+
+# Activate the Stop hook (defaults to off):
+mkdir -p ~/.config/karen
+echo '&#123;"defaultMode":"full"&#125;' &gt; ~/.config/karen/config.json
+# Or: export KAREN_DEFAULT_MODE=hoa</code></pre>
+            <button class="copy-btn" type="button" data-copy="doc-claude">copy</button>
+          </div>
+        </div>
+
+        <div class="cmd-box">
+          <div class="cmd-row">
+            <pre id="doc-skills"><code># Codex, Cursor, OpenCode &amp; Agent Skills hosts
+npx skills add nicknisi/karen</code></pre>
+            <button class="copy-btn" type="button" data-copy="doc-skills">copy</button>
+          </div>
+
+          <div class="cmd-row">
+            <pre id="doc-cli"><code># Zero-LLM CLI (no API keys needed)
+git clone https://github.com/nicknisi/karen.git
+node karen/bin/karen-check.js --base origin/main...HEAD --hoa --blast-radius --fail-on-issues</code></pre>
+            <button class="copy-btn" type="button" data-copy="doc-cli">copy</button>
+          </div>
+
+          <div class="cmd-row">
+            <pre id="doc-gh"><code># .github/workflows/karen.yml (dogfooded on PR #1)
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+    persist-credentials: false
+- uses: nicknisi/karen@&lt;commit-sha&gt;
+  with:
+    hoa: "true"
+    fail_on_issues: "true"</code></pre>
+            <button class="copy-btn" type="button" data-copy="doc-gh">copy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band--raised">
+    <div class="container">
+      <div class="section-head">
         <h2>how the levels work in hook code</h2>
-        <p>Levels control bounce caps and which deterministic checks run in <code class="inline-code">core/receipt.js</code> across Pi, Claude Code, CLI, and GitHub Actions.</p>
+        <p>Levels control bounce caps and which deterministic checks run in <code class="inline-code">core/receipt.js</code>.</p>
       </div>
 
       <div class="table-scroll" style="margin-bottom: var(--space-xl);">
@@ -40,7 +143,7 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
               <td>mild</td>
               <td class="bench-num">0</td>
               <td><code>stale-check</code>, <code>failed-check</code>, <code>unverified-claim</code>, <code>weakened-test</code></td>
-              <td>Never blocks; settles and notifies you with the missing receipt</td>
+              <td>Never blocks; settles and notifies you in Pi (no-op in Claude Code Stop hook)</td>
             </tr>
             <tr>
               <td>full</td>
@@ -123,38 +226,12 @@ const rawSkill = fs.readFileSync(skillPath, "utf8").trim();
               </tr>
             </tbody>
           </table>
-
-          <div class="cmd-row">
-            <pre id="claude-hook"><code># Claude Code Stop hook (validated on real ~/.claude/projects JSONL)
-# Filters api-request-blob, isMeta, and isSidechain records automatically
-export KAREN_DEFAULT_MODE=hoa</code></pre>
-            <button class="copy-btn" type="button" data-copy="claude-hook">copy</button>
-          </div>
-
-          <div class="cmd-row">
-            <pre id="cli-snippet"><code># Zero-LLM diff receipt + blast-radius check
-node bin/karen-check.js --base origin/main...HEAD --hoa --blast-radius --fail-on-issues</code></pre>
-            <button class="copy-btn" type="button" data-copy="cli-snippet">copy</button>
-          </div>
-
-          <div class="cmd-row">
-            <pre id="gh-workflow"><code># .github/workflows/karen.yml (dogfooded on nicknisi/karen PR #1)
-- uses: actions/checkout@v4
-  with:
-    fetch-depth: 0
-    persist-credentials: false
-- uses: nicknisi/karen@&lt;commit-sha&gt;
-  with:
-    hoa: "true"
-    fail_on_issues: "true"</code></pre>
-            <button class="copy-btn" type="button" data-copy="gh-workflow">copy</button>
-          </div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="band band--raised">
+  <section class="band">
     <div class="container">
       <div class="section-head">
         <h2>hardened for messy working trees</h2>

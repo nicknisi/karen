@@ -347,23 +347,66 @@ Karen ignores docs and assets, letting all 24/24 docs-control runs settle silent
   <section class="band band--raised" id="install" aria-labelledby="install-head">
     <div class="container">
       <div class="section-head">
-        <h2 id="install-head">one command, zero api keys</h2>
-        <p>Run in Pi, wire the Claude Code Stop hook, or drop the zero-LLM receipt check into GitHub Actions (<a href="https://github.com/nicknisi/karen/pull/1">live PR #1</a>).</p>
+        <h2 id="install-head">install anywhere, zero api keys</h2>
+        <p>Runtime completion hooks in Pi and Claude Code, skill install for Codex/Cursor/OpenCode, and zero-LLM CI (<a href="https://github.com/nicknisi/karen/pull/1">live PR #1</a>).</p>
       </div>
 
       <div class="install-grid">
-        <div class="cmd-box">
-          <div class="cmd-row">
-            <pre id="pi-install"><code>pi install git:github.com/nicknisi/karen</code></pre>
-            <button class="copy-btn" type="button" data-copy="pi-install">copy</button>
+        <div class="cmd-box" data-tabgroup>
+          <div class="tabs" role="tablist" aria-label="Install instructions by agent">
+            <button class="tab-btn" role="tab" id="itab-pi" aria-selected="true" aria-controls="ipanel-pi" type="button">pi</button>
+            <button class="tab-btn" role="tab" id="itab-claude" aria-selected="false" aria-controls="ipanel-claude" type="button">claude code</button>
+            <button class="tab-btn" role="tab" id="itab-skills" aria-selected="false" aria-controls="ipanel-skills" type="button">codex &amp; skills</button>
+            <button class="tab-btn" role="tab" id="itab-ci" aria-selected="false" aria-controls="ipanel-ci" type="button">github actions</button>
           </div>
 
-          <div class="cmd-row">
-            <pre id="gh-action"><code>- uses: nicknisi/karen@&lt;commit-sha&gt;
+          <div role="tabpanel" id="ipanel-pi" aria-labelledby="itab-pi">
+            <div class="cmd-row">
+              <pre id="pi-install"><code>pi install git:github.com/nicknisi/karen
+
+# inside pi (starts off with quiet blast-radius nudge):
+/karen full            # active gate (1 bounce)
+/karen hoa             # strict board (2 bounces)
+/karen default full    # persist startup mode</code></pre>
+              <button class="copy-btn" type="button" data-copy="pi-install">copy</button>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="ipanel-claude" aria-labelledby="itab-claude" hidden>
+            <div class="cmd-row">
+              <pre id="claude-install"><code># inside claude code:
+/plugin marketplace add nicknisi/karen
+/plugin install karen@karen
+
+# turn on the Stop hook (defaults to off):
+mkdir -p ~/.config/karen
+echo '&#123;"defaultMode":"full"&#125;' &gt; ~/.config/karen/config.json</code></pre>
+              <button class="copy-btn" type="button" data-copy="claude-install">copy</button>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="ipanel-skills" aria-labelledby="itab-skills" hidden>
+            <div class="cmd-row">
+              <pre id="skills-install"><code># codex, cursor, opencode &amp; any agent skills host:
+npx skills add nicknisi/karen
+
+# installs SKILL.md rules (pair with CLI or CI for hard blocking)</code></pre>
+              <button class="copy-btn" type="button" data-copy="skills-install">copy</button>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="ipanel-ci" aria-labelledby="itab-ci" hidden>
+            <div class="cmd-row">
+              <pre id="gh-action"><code>- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+    persist-credentials: false
+- uses: nicknisi/karen@&lt;commit-sha&gt;
   with:
     hoa: "true"
     fail_on_issues: "true"</code></pre>
-            <button class="copy-btn" type="button" data-copy="gh-action">copy</button>
+              <button class="copy-btn" type="button" data-copy="gh-action">copy</button>
+            </div>
           </div>
         </div>
 
@@ -382,15 +425,19 @@ Untouched callers of modified symbols:
   </section>
 
   <script>
-    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-    const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+    document.querySelectorAll('[role="tablist"]').forEach((tablist) => {
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+      const panels = tabs
+        .map((t) => document.getElementById(t.getAttribute('aria-controls') || ''))
+        .filter((p): p is HTMLElement => Boolean(p));
 
-    tabs.forEach((tab) => {
-      tab.addEventListener('click', () => {
-        const targetId = tab.getAttribute('aria-controls');
-        tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
-        panels.forEach((p) => {
-          (p as HTMLElement).hidden = p.id !== targetId;
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const targetId = tab.getAttribute('aria-controls');
+          tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+          panels.forEach((p) => {
+            p.hidden = p.id !== targetId;
+          });
         });
       });
     });
