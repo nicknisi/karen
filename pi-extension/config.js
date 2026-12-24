@@ -94,6 +94,66 @@ export function getNoNudge() {
   return readConfigSafe().noNudge === true;
 }
 
+export const DEFAULT_CHECK_MAX_RETRIES = 3;
+export const DEFAULT_CHECK_TIMEOUT_MS = 120_000;
+
+function expandHome(filePath) {
+  const raw = String(filePath || "").trim();
+  if (raw === "~") return os.homedir();
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+    return path.join(os.homedir(), raw.slice(2));
+  }
+  return raw;
+}
+
+function parsePositiveInt(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const n = Number.parseInt(String(value).trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function resolveProjectCheckEntry(projects, cwd) {
+  if (!projects || typeof projects !== "object" || Array.isArray(projects) || !cwd) return null;
+  const resolvedCwd = path.resolve(cwd);
+  let best = null;
+  let bestLen = -1;
+
+  for (const [rawDir, rawEntry] of Object.entries(projects)) {
+    const dir = path.resolve(expandHome(rawDir));
+    const rel = path.relative(dir, resolvedCwd);
+    const matches = rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+    if (!matches || dir.length <= bestLen) continue;
+    bestLen = dir.length;
+    best = typeof rawEntry === "string" ? { checkCommand: rawEntry } : rawEntry;
+  }
+
+  return best && typeof best === "object" && !Array.isArray(best) ? best : null;
+}
+
+export function getCheckConfig(cwd = null) {
+  const cfg = readConfigSafe();
+  const project = resolveProjectCheckEntry(cfg.projects, cwd);
+
+  const envCmd = typeof process.env.KAREN_CHECK_COMMAND === "string" ? process.env.KAREN_CHECK_COMMAND.trim() : "";
+  const projectCmd = typeof project?.checkCommand === "string" ? project.checkCommand.trim() : "";
+  const globalCmd = typeof cfg.checkCommand === "string" ? cfg.checkCommand.trim() : "";
+  const command = envCmd || projectCmd || globalCmd || null;
+
+  const maxRetries =
+    parsePositiveInt(process.env.KAREN_CHECK_MAX_RETRIES) ??
+    parsePositiveInt(project?.maxCheckRetries) ??
+    parsePositiveInt(cfg.maxCheckRetries) ??
+    DEFAULT_CHECK_MAX_RETRIES;
+
+  const timeoutMs =
+    parsePositiveInt(process.env.KAREN_CHECK_TIMEOUT_MS) ??
+    parsePositiveInt(project?.checkTimeoutMs) ??
+    parsePositiveInt(cfg.checkTimeoutMs) ??
+    DEFAULT_CHECK_TIMEOUT_MS;
+
+  return { command, maxRetries, timeoutMs };
+}
+
 export function writeDefaultMode(mode) {
   const normalized = normalizeMode(mode);
   if (!normalized) return null;

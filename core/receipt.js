@@ -19,6 +19,7 @@ const VERIFICATION_PATTERNS = [
   /\b(?:mvn|gradle|\.\/gradlew)\s+(?:test|check|verify|build)\b/,
   /\b(?:swift\s+test|xcodebuild\b[^;\n]*\btest\b)\b/,
   /\b(?:make|just)\s+(?:test|check|verify|lint|build)\b/,
+  /^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:(?:(?:ba|z|da)?sh|node|bun|tsx)\s+(?:-\S+\s+)*)?(?:\.\/|[\w./-]*\/)?scripts\/(?:check|test|verify)(?:\.(?:sh|bash|mjs|js|ts))?(?:\s|$)/,
   /\b(?:node\s+-e|python3?\s+-c)\b[^;\n]*\bassert\b/,
 ];
 

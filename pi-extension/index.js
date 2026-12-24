@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { analyzeBlastRadius, analyzeBlastRadiusAsync } from "../core/blast-radius.js";
-import { getDiffTextAsync, hashCodeDiff } from "../core/git.js";
+import { getDiffTextAsync, hashCodeDiff, isCodeFile } from "../core/git.js";
 import {
   auditReceipt,
   formatBouncePrompt,
@@ -13,6 +15,7 @@ import {
   ACTIVE_LEVELS,
   DEFAULT_MODE,
   RUNTIME_MODES,
+  getCheckConfig,
   getDefaultMode,
   getHideStatus,
   getNoNudge,
@@ -22,14 +25,100 @@ import {
   writeDefaultMode,
 } from "./config.js";
 
+const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_PATH = path.join(__dirname, "..", "skills", "karen", "SKILL.md");
+const MAX_CHECK_TAIL_LINES = 80;
+const MAX_CHECK_TAIL_CHARS = 8000;
 
 export const MAX_BOUNCES = {
   mild: 0,
   full: 1,
   hoa: 2,
 };
+
+const PATCH_PATH_RX = /^\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s*(.+?)\s*$/;
+
+export function extractEditedPaths(toolName, args = {}, result = null, isError = false) {
+  const name = String(toolName || "").toLowerCase();
+  const seen = new Set();
+  const add = (value) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (trimmed) seen.add(trimmed);
+  };
+
+  if (name === "edit" || name === "write") {
+    if (!isError) add(args?.path);
+    return [...seen];
+  }
+
+  if (name === "apply_patch" || name === "replace_text" || name === "write_files") {
+    if (args?.preview === true || result?.details?.preview === true) return [];
+    // Partial failures can still write some files; trust reported modifiedFiles when present.
+    if (Array.isArray(result?.details?.modifiedFiles)) {
+      for (const filePath of result.details.modifiedFiles) add(filePath);
+      return [...seen];
+    }
+    if (isError) return [];
+    if (name === "apply_patch" && typeof args?.input === "string") {
+      for (const line of args.input.split(/\r?\n/)) {
+        const match = PATCH_PATH_RX.exec(line);
+        if (match) add(match[1]);
+      }
+      return [...seen];
+    }
+    if (Array.isArray(args?.files)) {
+      for (const file of args.files) add(file?.path);
+    }
+    return [...seen];
+  }
+
+  return [];
+}
+
+function tailOutput(text) {
+  const lines = String(text || "").trimEnd().split(/\r?\n/);
+  const sliced = lines.slice(-MAX_CHECK_TAIL_LINES).join("\n");
+  return sliced.length > MAX_CHECK_TAIL_CHARS ? sliced.slice(-MAX_CHECK_TAIL_CHARS) : sliced;
+}
+
+export async function runCheckCommandAsync(command, cwd, timeoutMs = 120_000) {
+  const shell = process.platform === "win32" ? "cmd" : "bash";
+  const args = process.platform === "win32" ? ["/c", command] : ["-c", command];
+  try {
+    const { stdout, stderr } = await execFileAsync(shell, args, {
+      cwd,
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+      encoding: "utf8",
+    });
+    return { passed: true, exitCode: 0, output: tailOutput([stdout, stderr].filter(Boolean).join("\n")) };
+  } catch (err) {
+    const out = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join("\n");
+    const exitCode = typeof err?.code === "number" ? err.code : 1;
+    return { passed: false, exitCode, output: tailOutput(out) };
+  }
+}
+
+function formatCheckFailurePrompt(command, result, level, extraViolations = []) {
+  const lines = [
+    `KAREN RECEIPT GATE (${level}) - check command failed (exit ${result.exitCode}): \`${command}\``,
+    "",
+  ];
+  if (result.output) {
+    lines.push("```text");
+    lines.push(result.output);
+    lines.push("```");
+    lines.push("");
+  }
+  for (const v of extraViolations) {
+    lines.push(`- [${v.code}] ${v.summary}. Next: ${v.action}`);
+  }
+  if (extraViolations.length) lines.push("");
+  lines.push("Fix the failing check cleanly (do not weaken tests or work around checks) and re-run verification.");
+  return lines.join("\n");
+}
 
 const COMMAND_DESCRIPTION = `Receipt completion gate: ${RUNTIME_MODES.join("|")}, check, status, default <mode>`;
 
@@ -133,6 +222,7 @@ function extractMessageText(message) {
 export default function karenExtension(pi, deps = {}) {
   const readDiffAsync = deps.getDiffTextAsync || getDiffTextAsync;
   const scanBlastAsync = deps.analyzeBlastRadiusAsync || analyzeBlastRadiusAsync;
+  const execCheckAsync = deps.runCheckCommandAsync || runCheckCommandAsync;
 
   let currentMode = DEFAULT_MODE;
   let configuredDefaultMode = getDefaultMode();
@@ -144,6 +234,7 @@ export default function karenExtension(pi, deps = {}) {
   // Per-user-turn receipt ledger + baseline dirty-tree snapshot
   let seq = 0;
   let bounces = 0;
+  let checkRetries = 0;
   let inBounceContinuation = false;
   let edits = [];
   let checks = [];
@@ -159,6 +250,7 @@ export default function karenExtension(pi, deps = {}) {
   function resetLedger() {
     seq = 0;
     bounces = 0;
+    checkRetries = 0;
     inBounceContinuation = false;
     edits = [];
     checks = [];
@@ -274,7 +366,12 @@ export default function karenExtension(pi, deps = {}) {
       const parsed = parseKarenCommand(args, configuredDefaultMode, currentMode);
 
       if (parsed.type === "status") {
-        ctx?.ui?.notify?.(`Karen receipt gate: current ${currentMode} (default ${configuredDefaultMode})`, "info");
+        const checkCfg = getCheckConfig(ctx?.cwd || lastCtx?.cwd || process.cwd());
+        const checkInfo = checkCfg.command ? `, checkCommand: ${checkCfg.command}` : "";
+        ctx?.ui?.notify?.(
+          `Karen receipt gate: current ${currentMode} (default ${configuredDefaultMode}${checkInfo})`,
+          "info",
+        );
         return;
       }
 
@@ -399,9 +496,10 @@ export default function karenExtension(pi, deps = {}) {
     };
     inflightTools.delete(event?.toolCallId);
 
-    if (info.toolName === "edit" || info.toolName === "write") {
-      if (!event?.isError && typeof info.args?.path === "string" && info.args.path.trim()) {
-        edits.push({ seq: ++seq, path: info.args.path.trim() });
+    const editedPaths = extractEditedPaths(info.toolName, info.args, event?.result, Boolean(event?.isError));
+    if (editedPaths.length > 0) {
+      for (const editedPath of editedPaths) {
+        edits.push({ seq: ++seq, path: editedPath });
       }
       return;
     }
@@ -449,6 +547,91 @@ export default function karenExtension(pi, deps = {}) {
     const hashChanged = baselineCodeHash !== null && currentCodeHash !== null && currentCodeHash !== baselineCodeHash;
 
     if (!edits.length && !checks.length && !hashChanged) return;
+
+    // Optional active check command (configured in user config or KAREN_CHECK_COMMAND):
+    // runs on settle when code changed and no fresh passing verification covers the current tree.
+    const checkCfg = getCheckConfig(cwd);
+    if (checkCfg.command && (currentMode === "full" || currentMode === "hoa")) {
+      const codeEdits = edits.filter((e) => isCodeFile(e.path));
+      const lastCodeEdit = codeEdits.length ? codeEdits.reduce((a, b) => (b.seq >= a.seq ? b : a)) : null;
+      const hasCodeChange = Boolean(lastCodeEdit) || hashChanged;
+      const passingChecks = checks.filter((c) => c.passed && (c.isVerification ?? isVerificationCommand(c.command)));
+      const lastPassingCheck = passingChecks.length
+        ? passingChecks.reduce((a, b) => (b.seq >= a.seq ? b : a))
+        : null;
+      const emptyHash = hashCodeDiff("");
+      const hashStale =
+        lastPassingCheck !== null &&
+        lastVerifiedCodeHash !== null &&
+        currentCodeHash !== null &&
+        currentCodeHash !== lastVerifiedCodeHash;
+      const hashRevertedClean =
+        lastPassingCheck !== null &&
+        lastVerifiedCodeHash !== null &&
+        currentCodeHash !== null &&
+        currentCodeHash === lastVerifiedCodeHash &&
+        currentCodeHash !== emptyHash;
+      const seqStale = Boolean(lastCodeEdit && lastPassingCheck && lastCodeEdit.seq > lastPassingCheck.seq);
+      const hasFreshPass = Boolean(lastPassingCheck) && !hashStale && (hashRevertedClean || !seqStale);
+
+      if (hasCodeChange && !hasFreshPass) {
+        const result = await execCheckAsync(checkCfg.command, cwd, checkCfg.timeoutMs);
+        checks.push({
+          seq: ++seq,
+          command: checkCfg.command,
+          passed: result.passed,
+          isVerification: true,
+        });
+
+        if (result.passed) {
+          checkRetries = 0;
+          if (currentCodeHash !== null) lastVerifiedCodeHash = currentCodeHash;
+        } else {
+          checkRetries += 1;
+          if (checkRetries <= checkCfg.maxRetries) {
+            inBounceContinuation = true;
+            statusNote = `check failed ${checkRetries}/${checkCfg.maxRetries}`;
+            syncStatus(ctx);
+
+            const preAudit = auditReceipt({
+              edits,
+              checks,
+              finalReply: lastAssistantText,
+              diffText: diffText || "",
+              baselineDiffText,
+              baselineCodeHash,
+              lastVerifiedCodeHash,
+              currentCodeHash,
+              level: currentMode,
+            });
+            const extraViolations = preAudit.violations.filter(
+              (v) => v.code !== "failed-check" && v.code !== "stale-check",
+            );
+
+            return {
+              entries: [
+                ...(event?.entries || []),
+                {
+                  type: "custom_message",
+                  customType: "karen-receipt-gate",
+                  content: formatCheckFailurePrompt(checkCfg.command, result, currentMode, extraViolations),
+                  display: true,
+                },
+              ],
+              continue: true,
+            };
+          }
+
+          statusNote = `check failed (${checkCfg.maxRetries}/${checkCfg.maxRetries})`;
+          syncStatus(ctx);
+          ctx?.ui?.notify?.(
+            `Karen checkCommand still failing after ${checkCfg.maxRetries} tries: ${checkCfg.command}`,
+            "warning",
+          );
+          return;
+        }
+      }
+    }
 
     const audit = auditReceipt({
       edits,
