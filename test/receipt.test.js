@@ -34,9 +34,16 @@ describe("core/receipt classifiers", () => {
     assert.equal(isVerificationCommand("pytest -q"), true);
     assert.equal(isVerificationCommand("cargo test --lib"), true);
     assert.equal(isVerificationCommand("npx tsc --noEmit"), true);
+    assert.equal(isVerificationCommand("bash scripts/check.sh"), true);
+    assert.equal(isVerificationCommand("./scripts/check.sh --fast"), true);
+    assert.equal(isVerificationCommand("CI=1 sh ./scripts/verify.sh"), true);
+    assert.equal(isVerificationCommand("cd repo && bash -e scripts/test.sh"), true);
     assert.equal(isVerificationCommand("node -e 'import assert from \"node:assert\"; assert.equal(1,1)'"), true);
 
     assert.equal(isVerificationCommand("npm test || true"), false);
+    assert.equal(isVerificationCommand("bash scripts/check.sh || true"), false);
+    assert.equal(isVerificationCommand("cat scripts/check.sh"), false);
+    assert.equal(isVerificationCommand("git diff scripts/check.sh"), false);
     assert.equal(isVerificationCommand("pytest || :"), false);
     assert.equal(isVerificationCommand("cargo test || exit 0"), false);
     assert.equal(isVerificationCommand("git status"), false);

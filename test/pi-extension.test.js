@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   DEFAULT_MODE,
+  getCheckConfig,
   getConfigPath,
   getDefaultMode,
   getHideStatus,
@@ -16,6 +17,7 @@ import {
 import karenExtension, {
   MAX_BOUNCES,
   completeKarenArgs,
+  extractEditedPaths,
   filterSkillBodyForMode,
   getKarenInstructions,
   parseKarenCommand,
@@ -33,11 +35,17 @@ beforeEach(() => {
     KAREN_DEFAULT_MODE: process.env.KAREN_DEFAULT_MODE,
     KAREN_HIDE_STATUS: process.env.KAREN_HIDE_STATUS,
     KAREN_QUIET_STARTUP: process.env.KAREN_QUIET_STARTUP,
+    KAREN_CHECK_COMMAND: process.env.KAREN_CHECK_COMMAND,
+    KAREN_CHECK_MAX_RETRIES: process.env.KAREN_CHECK_MAX_RETRIES,
+    KAREN_CHECK_TIMEOUT_MS: process.env.KAREN_CHECK_TIMEOUT_MS,
   };
   process.env.XDG_CONFIG_HOME = tempDir;
   delete process.env.KAREN_DEFAULT_MODE;
   delete process.env.KAREN_HIDE_STATUS;
   delete process.env.KAREN_QUIET_STARTUP;
+  delete process.env.KAREN_CHECK_COMMAND;
+  delete process.env.KAREN_CHECK_MAX_RETRIES;
+  delete process.env.KAREN_CHECK_TIMEOUT_MS;
 });
 
 afterEach(() => {
@@ -258,5 +266,136 @@ describe("Pi agent_before_settle completion gate", () => {
 
     await h.commands.get("karen").handler("full", h.ctx);
     assert.match(h.statuses.get("karen"), /karen: FULL/);
+  });
+
+  it("tracks pi-apply-edits tools (apply_patch, replace_text, write_files) and ignores previews", async () => {
+    assert.deepEqual(
+      extractEditedPaths("write_files", { files: [{ path: "src/new.ts" }], preview: true }, { details: { preview: true, modifiedFiles: ["src/new.ts"] } }),
+      [],
+    );
+    assert.deepEqual(
+      extractEditedPaths(
+        "replace_text",
+        { files: [{ path: "src/a.ts" }, { path: "src/b.ts" }] },
+        { details: { modifiedFiles: ["src/a.ts"] } },
+        true,
+      ),
+      ["src/a.ts"],
+    );
+    assert.deepEqual(
+      extractEditedPaths("apply_patch", {
+        input: "*** Begin Patch\n*** Add File: src/fresh.ts\n+export const x = 1;\n*** Move to: src/moved.ts\n*** End Patch",
+      }),
+      ["src/fresh.ts", "src/moved.ts"],
+    );
+
+    // Brand-new untracked file via write_files (empty git diff) still trips unverified-claim.
+    const h = createHarness();
+    await h.emit("session_start");
+    await h.commands.get("karen").handler("full", h.ctx);
+    await h.emit("before_agent_start", { systemPromptOptions: { sections: {} } });
+    await h.emit("tool_execution_start", {
+      toolCallId: "w1",
+      toolName: "write_files",
+      args: { files: [{ path: "src/untracked.ts" }] },
+    });
+    await h.emit("tool_execution_end", {
+      toolCallId: "w1",
+      toolName: "write_files",
+      isError: false,
+      result: { details: { modifiedFiles: ["src/untracked.ts"] } },
+    });
+    await h.emit("message_end", { message: { role: "assistant", content: "Created src/untracked.ts and all tests pass." } });
+
+    const bounce = await h.emit("agent_before_settle", { entries: [] });
+    assert.equal(bounce?.continue, true);
+    assert.match(bounce.entries.at(-1).content, /unverified-claim/);
+  });
+
+  it("resolves user-configured project checkCommand and enforces retry cap on settle", async () => {
+    const repoDir = path.join(tempDir, "repo");
+    const subDir = path.join(repoDir, "packages", "a");
+    fs.mkdirSync(subDir, { recursive: true });
+
+    const cfgPath = getConfigPath();
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        checkCommand: "echo fallback",
+        projects: {
+          [repoDir]: { checkCommand: "bash scripts/check.sh", maxCheckRetries: 2 },
+          [subDir]: "pnpm test",
+        },
+      }),
+      "utf8",
+    );
+    assert.deepEqual(getCheckConfig(repoDir), {
+      command: "bash scripts/check.sh",
+      maxRetries: 2,
+      timeoutMs: 120_000,
+    });
+    assert.equal(getCheckConfig(subDir).command, "pnpm test");
+
+    // Failing checkCommand bounces up to maxCheckRetries, then notifies and lets turn settle.
+    let calls = 0;
+    const h = createHarness([], {
+      runCheckCommandAsync: async (cmd) => {
+        calls += 1;
+        return { passed: false, exitCode: 1, output: `FAIL run ${calls} (${cmd})` };
+      },
+    });
+    h.ctx.cwd = repoDir;
+    await h.emit("session_start");
+    await h.commands.get("karen").handler("full", h.ctx);
+    await h.emit("before_agent_start", { systemPromptOptions: { sections: {} } });
+    await h.emit("tool_execution_start", { toolCallId: "e1", toolName: "edit", args: { path: "src/app.ts" } });
+    await h.emit("tool_execution_end", { toolCallId: "e1", toolName: "edit", isError: false });
+    await h.emit("message_end", { message: { role: "assistant", content: "Done." } });
+
+    const b1 = await h.emit("agent_before_settle", { entries: [] });
+    assert.equal(b1?.continue, true);
+    assert.match(b1.entries.at(-1).content, /FAIL run 1/);
+
+    const b2 = await h.emit("agent_before_settle", { entries: [] });
+    assert.equal(b2?.continue, true);
+    assert.match(b2.entries.at(-1).content, /FAIL run 2/);
+
+    const b3 = await h.emit("agent_before_settle", { entries: [] });
+    assert.equal(b3, undefined);
+    assert.equal(calls, 3);
+    assert.ok(h.notifications.some((n) => /still failing after 2 tries/.test(n.msg)));
+
+    // Passing checkCommand on a fresh turn lets settle cleanly without bouncing.
+    let passCalls = 0;
+    const hPass = createHarness([], {
+      runCheckCommandAsync: async () => {
+        passCalls += 1;
+        return { passed: true, exitCode: 0, output: "ok" };
+      },
+    });
+    hPass.ctx.cwd = repoDir;
+    await hPass.emit("session_start");
+    await hPass.commands.get("karen").handler("full", hPass.ctx);
+    await hPass.emit("before_agent_start", { systemPromptOptions: { sections: {} } });
+    await hPass.emit("tool_execution_start", { toolCallId: "e2", toolName: "edit", args: { path: "src/app.ts" } });
+    await hPass.emit("tool_execution_end", { toolCallId: "e2", toolName: "edit", isError: false });
+    await hPass.emit("message_end", { message: { role: "assistant", content: "Updated app and checks pass." } });
+
+    const settled = await hPass.emit("agent_before_settle", { entries: [] });
+    assert.equal(settled, undefined);
+    assert.equal(passCalls, 1);
+
+    // If a fresh passing verification already ran, checkCommand is not re-run.
+    await hPass.emit("before_agent_start", { systemPromptOptions: { sections: {} } });
+    await hPass.emit("tool_execution_start", { toolCallId: "e3", toolName: "edit", args: { path: "src/app.ts" } });
+    await hPass.emit("tool_execution_end", { toolCallId: "e3", toolName: "edit", isError: false });
+    await hPass.emit("tool_execution_start", { toolCallId: "c1", toolName: "bash", args: { command: "bash scripts/check.sh" } });
+    await hPass.emit("tool_execution_end", { toolCallId: "c1", toolName: "bash", isError: false });
+    await hPass.emit("message_end", { message: { role: "assistant", content: "Updated and scripts/check.sh passed." } });
+
+    const settledFresh = await hPass.emit("agent_before_settle", { entries: [] });
+    assert.equal(settledFresh, undefined);
+    assert.equal(passCalls, 1);
   });
 });
